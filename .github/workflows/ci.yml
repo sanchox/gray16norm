@@ -64,6 +64,43 @@ jobs:
         if: ${{ !matrix.sanitize && matrix.simd == 1 }}
         run: make test-lut test-build
 
+  instructions:
+    name: instruction count (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            python3-numpy python3-matplotlib valgrind
+          sudo apt-get install -y --no-install-recommends \
+            linux-tools-common "linux-tools-$(uname -r)" || true
+          sudo sysctl -w kernel.perf_event_paranoid=1 || true
+
+      - name: Compare with the base commit
+        env:
+          BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE_REF" ] || ! git cat-file -e "$BASE_REF^{commit}" 2>/dev/null; then
+            echo "no base commit to compare with"
+            exit 0
+          fi
+          bash bench/perf_check.sh "$BASE_REF"
+
+      - name: Write job summary
+        if: always()
+        run: cat bench/out-perf/perf_check.txt >>"$GITHUB_STEP_SUMMARY" || true
+
   coverage:
     name: coverage
     runs-on: ubuntu-24.04
