@@ -1,0 +1,28 @@
+# validateflow test of the vector extremes.
+# Rebuild with: python3 tests/vectors/make_vectors.py
+meta,
+    args = {
+        "filesrc location=$(test_dir)/../vectors/extremes.gray16 \
+         ! rawvideoparse format=gray16-le width=17 height=3 plane-strides=<34> framerate=30/1 \
+         ! tee name=t \
+         t. ! queue ! gray16norm palette=magma name=c07 ! video/x-raw,format=RGBx ! fakesink \
+         t. ! queue ! gray16norm palette=jet auto-range=false black-level=500 white-level=3000 name=c08 ! video/x-raw,format=BGRx ! fakesink \
+         t. ! queue ! gray16norm palette=prism auto-range=false name=c09 ! video/x-raw,format=RGBA ! fakesink \
+         t. ! queue ! gray16norm palette=turbo name=c10 ! video/x-raw,format=BGRA ! fakesink \
+         t. ! queue ! gray16norm minmax-every-n=2 palette=viridis name=c11 ! video/x-raw,format=RGBx ! fakesink \
+         t. ! queue ! gray16color palette=turbo name=c12 ! video/x-raw,format=RGBx ! fakesink \
+         t. ! queue ! gray16color palette=viridis name=c13 ! video/x-raw,format=BGRx ! fakesink \
+         t. ! queue ! gray16color palette=magma alpha=128 name=c14 ! video/x-raw,format=RGBA ! fakesink \
+         t. ! queue ! gray16color palette=jet name=c15 ! video/x-raw,format=BGRA ! fakesink",
+    },
+    configs = {
+        "$(validateflow), pad=c07:src, record-buffers=true, buffers-checksum=md5",
+        "$(validateflow), pad=c08:src, record-buffers=true, buffers-checksum=md5",
+        "$(validateflow), pad=c09:src, record-buffers=true, buffers-checksum=md5",
+        "$(validateflow), pad=c10:src, record-buffers=true, buffers-checksum=md5",
+        "$(validateflow), pad=c11:src, record-buffers=true, buffers-checksum=md5",
+        "$(validateflow), pad=c12:src, record-buffers=true, buffers-checksum=md5",
+        "$(validateflow), pad=c13:src, record-buffers=true, buffers-checksum=md5",
+        "$(validateflow), pad=c14:src, record-buffers=true, buffers-checksum=md5",
+        "$(validateflow), pad=c15:src, record-buffers=true, buffers-checksum=md5",
+    }

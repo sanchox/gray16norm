@@ -26,3 +26,4 @@ tests/check/registry.bin
 __pycache__/
 *.gcda
 *.gcno
+tests/validate/logs/

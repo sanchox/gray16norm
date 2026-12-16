@@ -53,7 +53,7 @@ INSTALL_DIR ?= $(HOME)/.local/lib/gstreamer-1.0
 
 .PHONY: all clean install uninstall debug \
         check coverage test test-smoke test-functional test-python test-build \
-        test-all bench perf-check \
+        test-validate validate-expectations test-all bench perf-check \
         format check-format lint style \
         generate-luts
 
@@ -149,7 +149,17 @@ test-python:
 test-build:
 	@bash "$(TESTS_DIR)/build.sh"
 
-test-all: check test-python test-build test-smoke test-functional
+# validateflow tests (needs gst-validate-1.0, see tests/build_devtools.sh)
+test-validate: $(TARGET)
+	@bash "$(TESTS_DIR)/validate.sh"
+
+# Write the validateflow expectation files again and compare their
+# checksums with the reference model
+validate-expectations: $(TARGET)
+	@bash "$(TESTS_DIR)/validate.sh" --generate
+	@python3 "$(TESTS_DIR)/vectors/make_vectors.py" --check
+
+test-all: check test-python test-build test-validate test-smoke test-functional
 
 $(BENCH_PROG): bench/bench_kernels.c gray16kernels.o gray16kernels.h
 	$(CC) $(ALL_CFLAGS) -I. \

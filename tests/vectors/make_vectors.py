@@ -2,16 +2,24 @@
 element configuration, computed by a numpy reference model.
 
 The reference model follows the documented arithmetic of the elements. It
-does not use the C code. The expected value is the MD5 of each output
-frame, over the visible bytes of each row (no row padding).
+does not use the C code. The expected values are the MD5 of each output
+frame and the MD5 of all output frames of a case, over the visible bytes
+of each row (no row padding).
+
+The script also writes the validateflow tests (tests/validate/*.validatetest).
+gst-validate-1.0 writes their expectation files (tests/validate.sh
+--generate). The check mode compares the buffer checksums in these files
+with the reference model.
 
 Usage:
-  python3 tests/vectors/make_vectors.py          write vectors and manifest
+  python3 tests/vectors/make_vectors.py          write vectors, manifest
+                                                 and validateflow tests
   python3 tests/vectors/make_vectors.py --check  compare with the files
 """
 
 import hashlib
 import os
+import re
 import sys
 
 import matplotlib
@@ -19,6 +27,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MANIFEST = os.path.join(HERE, "vectors.txt")
+VALIDATE = os.path.join(os.path.dirname(HERE), "validate")
 
 
 class XorShift:
@@ -70,10 +79,10 @@ def make_inputs():
     v["checker"] = (((xx + yy) % 2) * 65535).astype(np.uint16)[None]
 
     rng = XorShift(4)
-    v["sequence"] = np.stack([rng.frame(24, 8, 10000, 20000),
-                              rng.frame(24, 8, 30000, 40000),
-                              rng.frame(24, 8, 5000, 25000),
-                              rng.frame(24, 8, 30000, 40000)])
+    v["sequence"] = np.stack([rng.frame(32, 8, 10000, 20000),
+                              rng.frame(32, 8, 30000, 40000),
+                              rng.frame(32, 8, 5000, 25000),
+                              rng.frame(32, 8, 30000, 40000)])
     return v
 
 
@@ -214,52 +223,135 @@ class Window:
 MODELS = {"gray16norm": Norm, "gray16color": Color, "gray16window": Window}
 
 
-def manifest(inputs):
+def outputs(inputs):
+    """(vector, case index) -> list of output frames, (h, row bytes) uint8"""
+    out = {}
+    for name, frames in inputs.items():
+        for i, (launch, fmt) in enumerate(CASES):
+            element, props = parse_launch(launch)
+            model = MODELS[element](props, fmt)
+            out[name, i] = [np.ascontiguousarray(model.frame(f))
+                            for f in frames]
+    return out
+
+
+def md5(data):
+    return hashlib.md5(data).hexdigest()
+
+
+def manifest(inputs, out):
     lines = [
         "# Test vectors for gray16norm, gray16color and gray16window.",
         "# Rebuild with: python3 tests/vectors/make_vectors.py",
-        "# Expected values: MD5 of the visible bytes of each output frame,",
-        "# from a numpy reference model.",
+        "# Expected values: MD5 of the visible bytes of each output frame",
+        "# and of all output frames, from a numpy reference model.",
         "# vector NAME WIDTH HEIGHT FRAMES MD5-OF-INPUT-FILE",
     ]
     for name, frames in inputs.items():
         n, h, w = frames.shape
-        md5 = hashlib.md5(frames.astype("<u2").tobytes()).hexdigest()
-        lines.append(f"vector {name} {w} {h} {n} {md5}")
-    lines.append("# case VECTOR | LAUNCH | OUTPUT-FORMAT | MD5 OF EACH FRAME")
-    for name, frames in inputs.items():
-        for launch, fmt in CASES:
-            element, props = parse_launch(launch)
-            model = MODELS[element](props, fmt)
-            md5s = [hashlib.md5(np.ascontiguousarray(model.frame(f)).tobytes())
-                    .hexdigest() for f in frames]
-            lines.append(f"case {name} | {launch} | {fmt} | {','.join(md5s)}")
+        lines.append(f"vector {name} {w} {h} {n} "
+                     f"{md5(frames.astype('<u2').tobytes())}")
+    lines.append("# case VECTOR | LAUNCH | OUTPUT-FORMAT | "
+                 "MD5 OF EACH FRAME | MD5 OF ALL FRAMES")
+    for name in inputs:
+        for i, (launch, fmt) in enumerate(CASES):
+            frames = out[name, i]
+            each = ",".join(md5(f.tobytes()) for f in frames)
+            whole = md5(b"".join(f.tobytes() for f in frames))
+            lines.append(f"case {name} | {launch} | {fmt} | {each} | {whole}")
     return "\n".join(lines) + "\n"
+
+
+def flow_cases(name, out):
+    """Case indexes for the validateflow test of a vector.
+
+    validateflow takes the checksum of the whole buffer, row padding
+    included. GStreamer pads each row to 4 bytes, so only formats and
+    widths with no padding are used.
+    """
+    return [i for i in range(len(CASES))
+            if out[name, i][0].shape[1] % 4 == 0]
+
+
+def validatetest(name, frames, out):
+    n, h, w = frames.shape
+    lines = [
+        f"# validateflow test of the vector {name}.",
+        "# Rebuild with: python3 tests/vectors/make_vectors.py",
+        "meta,",
+        "    args = {",
+        f'        "filesrc location=$(test_dir)/../vectors/{name}.gray16 \\',
+        f"         ! rawvideoparse format=gray16-le width={w} height={h}"
+        f" plane-strides=<{2 * w}> framerate=30/1 \\",
+        "         ! tee name=t \\",
+    ]
+    idx = flow_cases(name, out)
+    for k, i in enumerate(idx):
+        launch, fmt = CASES[i]
+        end = '",' if k == len(idx) - 1 else " \\"
+        lines.append(f"         t. ! queue ! {launch} name=c{i:02d}"
+                     f" ! video/x-raw,format={fmt} ! fakesink{end}")
+    lines += ["    },", "    configs = {"]
+    for i in idx:
+        lines.append(f'        "$(validateflow), pad=c{i:02d}:src,'
+                     ' record-buffers=true, buffers-checksum=md5",')
+    lines.append("    }")
+    return "\n".join(lines) + "\n"
+
+
+def check_expectations(inputs, out):
+    """Compare the buffer checksums of the validateflow expectation files
+    with the reference model. Return a list of errors."""
+    errors = []
+    for name in inputs:
+        d = os.path.join(VALIDATE, name, "flow-expectations")
+        want_files = set()
+        for i in flow_cases(name, out):
+            fname = f"log-c{i:02d}-src-expected"
+            want_files.add(fname)
+            path = os.path.join(d, fname)
+            if not os.path.exists(path):
+                errors.append(f"missing: {path}")
+                continue
+            got = re.findall(r"^buffer: checksum=([0-9a-f]{32}),",
+                             open(path).read(), re.M)
+            want = [md5(f.tobytes()) for f in out[name, i]]
+            if got != want:
+                errors.append(f"differs from the reference model: {path}")
+        if os.path.isdir(d):
+            for extra in sorted(set(os.listdir(d)) - want_files):
+                errors.append(f"unexpected: {os.path.join(d, extra)}")
+    return errors
 
 
 def main():
     check = "--check" in sys.argv[1:]
     inputs = make_inputs()
-    text = manifest(inputs)
-    ok = True
+    out = outputs(inputs)
+    files = {MANIFEST: manifest(inputs, out).encode()}
     for name, frames in inputs.items():
-        path = os.path.join(HERE, name + ".gray16")
-        data = frames.astype("<u2").tobytes()
-        if check:
-            if not os.path.exists(path) or open(path, "rb").read() != data:
-                print(f"differs: {path}")
-                ok = False
-        else:
+        files[os.path.join(HERE, name + ".gray16")] = \
+            frames.astype("<u2").tobytes()
+        files[os.path.join(VALIDATE, name + ".validatetest")] = \
+            validatetest(name, frames, out).encode()
+    if not check:
+        os.makedirs(VALIDATE, exist_ok=True)
+        for path, data in files.items():
             with open(path, "wb") as f:
                 f.write(data)
-    if check:
-        if not os.path.exists(MANIFEST) or open(MANIFEST).read() != text:
-            print(f"differs: {MANIFEST}")
-            ok = False
-    else:
-        with open(MANIFEST, "w") as f:
-            f.write(text)
-    return 0 if ok else 1
+        return 0
+    errors = []
+    for path, data in files.items():
+        if not os.path.exists(path) or open(path, "rb").read() != data:
+            errors.append(f"differs: {path}")
+    for t in os.listdir(VALIDATE) if os.path.isdir(VALIDATE) else []:
+        path = os.path.join(VALIDATE, t)
+        if t.endswith(".validatetest") and path not in files:
+            errors.append(f"unexpected: {path}")
+    errors += check_expectations(inputs, out)
+    for e in errors:
+        print(e)
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":
