@@ -1,28 +1,19 @@
 #!/usr/bin/env bash
-# Build plugin variants and measure the time per frame of each element.
-# Environment: OUT (output dir), RUNS (rounds), FRAMES (frames per run),
-# VARIANTS and CONFIGS (comma-separated names, default all),
-# MAKE_OPT (OPT value for the variant builds).
+# Benchmarks:
+# - kernels: every kernel version (bench/bench_kernels.c);
+# - elements: time per frame of each element, for the plugin built with
+#   SIMD kernels ("simd"), with C kernels only ("c", SIMD=0) and, if
+#   BASE_REF is set, from that git ref ("base").
+# Environment: OUT (output dir), RUNS (element rounds), FRAMES (frames per
+# element run), KERNEL_ROUNDS, BASE_REF.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=${OUT:-$root/bench/out}
-runs=${RUNS:-7}
+runs=${RUNS:-15}
 frames=${FRAMES:-300}
-only_variants=${VARIANTS:-}
-only_configs=${CONFIGS:-}
-make_opt=${MAKE_OPT:-}
-srcs=(gstgray16norm.c gstgray16window.c gstgray16color.c gstgray16plugin.c lut_gen.py Makefile)
-
-# name:git-ref:patch
-variants=(
-  "predma:bdfcb18:"
-  "orig:25ac6dd:"
-  "cur:HEAD:"
-  "nodma:HEAD:nodma.patch"
-  "q8:HEAD:q8.patch"
-  "norm16:HEAD:norm16.patch"
-)
+kernel_rounds=${KERNEL_ROUNDS:-31}
+base_ref=${BASE_REF:-}
 
 configs=(
   "norm-gray8-auto|gray16norm ! video/x-raw,format=GRAY8"
@@ -36,45 +27,42 @@ configs=(
 )
 
 mkdir -p "$out"
-make -C "$root" -s
 
-names=()
-for v in "${variants[@]}"; do
-  IFS=: read -r name ref patchfile <<<"$v"
-  if [ -n "$only_variants" ] && [[ ",$only_variants," != *",$name,"* ]]; then
-    continue
-  fi
-  dir="$out/$name"
+copy_tree() {
+  local dir=$1
   rm -rf "${dir:?}"
-  mkdir -p "$dir"
-  git -C "$root" archive "$ref" "${srcs[@]}" | tar -x -C "$dir"
-  if [ -n "$patchfile" ]; then
-    patch -s -d "$dir" -p1 <"$root/bench/variants/$patchfile"
-  fi
-  cp "$root"/gray16_to_rgb_lut*.h "$dir/"
-  touch "$dir"/gray16_to_rgb_lut*.h
-  make -C "$dir" -s ${make_opt:+OPT="$make_opt"}
-  names+=("$name")
-done
+  mkdir -p "$dir/bench"
+  cp "$root"/*.c "$root"/*.h "$root"/Makefile "$root"/lut_gen.py "$dir/"
+  cp "$root/bench/bench_kernels.c" "$dir/bench/"
+  touch "$dir"/gray16_to_rgb_lut*.h 2>/dev/null || true
+}
+
+names=(simd c)
+copy_tree "$out/simd"
+make -C "$out/simd" -s all bench/bench_kernels
+copy_tree "$out/c"
+make -C "$out/c" -s SIMD=0 all
+if [ -n "$base_ref" ]; then
+  rm -rf "${out:?}/base"
+  mkdir -p "$out/base"
+  git -C "$root" archive "$base_ref" | tar -x -C "$out/base"
+  make -C "$out/base" -s all
+  names+=(base)
+fi
+
+echo "## Kernels"
+"$out/simd/bench/bench_kernels" --rounds "$kernel_rounds" \
+  --csv "$out/kernels.csv" | tee "$out/kernels.txt"
 
 cc -O2 "$root/bench/bench.c" -o "$out/bench" \
   $(pkg-config --cflags --libs gstreamer-1.0 gstreamer-app-1.0)
 
-if [ "$(uname -m)" = aarch64 ]; then
-  cc -O2 -march=armv8-a+simd -mtune=cortex-a53 "$root/bench/neon_bench.c" \
-    -o "$out/neon_bench"
-  "$out/neon_bench" 200 | tee "$out/neon.txt"
-fi
-
-csv="$out/results.csv"
+csv="$out/elements.csv"
 echo "run,config,variant,ms_per_frame" >"$csv"
 for r in $(seq 1 "$runs"); do
   for c in "${configs[@]}"; do
     cname=${c%%|*}
     desc=${c#*|}
-    if [ -n "$only_configs" ] && [[ ",$only_configs," != *",$cname,"* ]]; then
-      continue
-    fi
     for name in $(printf '%s\n' "${names[@]}" | shuf); do
       t=$(GST_REGISTRY_1_0="$out/reg-$name.bin" \
         GST_PLUGIN_PATH_1_0="$out/$name" \
@@ -82,7 +70,9 @@ for r in $(seq 1 "$runs"); do
       echo "$r,$cname,$name,$t" >>"$csv"
     done
   done
-  echo "round $r of $runs done"
+  echo "element round $r of $runs done" >&2
 done
 
-python3 "$root/bench/summary.py" "$csv" | tee "$out/summary.txt"
+echo
+echo "## Elements"
+python3 "$root/bench/summary.py" "$csv" c | tee "$out/elements.txt"
