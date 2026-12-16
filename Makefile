@@ -3,7 +3,8 @@ PKG_CONFIG  ?= pkg-config
 
 # Plugin name (output .so)
 TARGET      ?= libgstgray16norm.so
-SRC         := gstgray16norm.c gstgray16window.c gstgray16color.c gstgray16plugin.c
+SRC         := gstgray16norm.c gstgray16window.c gstgray16color.c gstgray16plugin.c \
+               gray16kernels.c
 OBJ         := $(SRC:.c=.o)
 
 # Mandatory LUT headers (generated at build time)
@@ -23,6 +24,11 @@ CSTD        ?= -std=gnu11
 WARN        ?= -Wall -Wextra -Wformat=2 -Wshadow -Wpointer-arith -Wcast-qual -Wno-unused-parameter
 OPT         ?= -O2
 SANITIZERS  ?=
+# SIMD=0 builds the C kernels only (reference build)
+SIMD        ?= 1
+ifeq ($(SIMD),0)
+SIMD_CFLAGS := -DGRAY16_NO_SIMD
+endif
 
 GST_CFLAGS  ?= $(shell $(PKG_CONFIG) --cflags $(GST_DEPS))
 GST_LIBS    ?= $(shell $(PKG_CONFIG) --libs $(GST_DEPS))
@@ -39,14 +45,14 @@ endif
 CFLAGS      ?=
 LDFLAGS     ?=
 LDLIBS      ?=
-ALL_CFLAGS   = $(CSTD) $(WARN) $(OPT) -fPIC $(ARCH_CFLAGS) $(CFLAGS) $(GST_CFLAGS) $(SANITIZERS)
+ALL_CFLAGS   = $(CSTD) $(WARN) $(OPT) -fPIC $(ARCH_CFLAGS) $(SIMD_CFLAGS) $(CFLAGS) $(GST_CFLAGS) $(SANITIZERS)
 ALL_LDLIBS   = $(LDLIBS) $(GST_LIBS)
 
 # Install path (typical user-local)
 INSTALL_DIR ?= $(HOME)/.local/lib/gstreamer-1.0
 
 .PHONY: all clean install uninstall debug \
-        test test-smoke test-functional test-all \
+        check test test-smoke test-functional test-all bench \
         format check-format lint style \
         generate-luts
 
@@ -59,8 +65,9 @@ $(TARGET): $(OBJ)
 	$(CC) $(ALL_CFLAGS) -c $< -o $@
 
 # Ensure LUTs are present before compiling elements that use them
-gstgray16norm.o: $(LUT_HEADERS)
+gstgray16norm.o: $(LUT_HEADERS) gray16kernels.h
 gstgray16color.o: $(LUT_HEADERS)
+gstgray16window.o gray16kernels.o: gray16kernels.h
 
 # Generate all LUT headers when any is missing or older than lut_gen.py.
 # Grouped target (GNU make 4.3+): one run makes all headers.
@@ -78,7 +85,8 @@ uninstall:
 	$(RM) -f "$(INSTALL_DIR)/$(TARGET)"
 
 clean:
-	$(RM) -f $(OBJ) $(TARGET) $(LUT_HEADERS)
+	$(RM) -f $(OBJ) $(TARGET) $(LUT_HEADERS) $(CHECK_PROGS) $(BENCH_PROG) \
+		$(TESTS_DIR)/check/registry.bin
 
 # Quick build with sanitizers
 debug:
@@ -88,6 +96,32 @@ debug:
 TESTS_DIR := tests
 
 # Test entry points
+# Unit and element tests (GstCheck)
+CHECK_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags gstreamer-check-1.0)
+CHECK_LIBS   ?= $(shell $(PKG_CONFIG) --libs gstreamer-check-1.0)
+BENCH_PROG   := bench/bench_kernels
+CHECK_PROGS  := $(TESTS_DIR)/check/kernels \
+                $(TESTS_DIR)/check/elements/gray16norm \
+                $(TESTS_DIR)/check/elements/gray16color \
+                $(TESTS_DIR)/check/elements/gray16window
+
+$(TESTS_DIR)/check/kernels: $(TESTS_DIR)/check/kernels.c gray16kernels.o
+	$(CC) $(ALL_CFLAGS) $(CHECK_CFLAGS) -I. -o $@ $< gray16kernels.o \
+		$(SANITIZERS) $(LDFLAGS) $(CHECK_LIBS) $(ALL_LDLIBS)
+
+$(TESTS_DIR)/check/elements/%: $(TESTS_DIR)/check/elements/%.c \
+		$(TESTS_DIR)/check/elements/common.h $(LUT_HEADERS)
+	$(CC) $(ALL_CFLAGS) $(CHECK_CFLAGS) -I. -o $@ $< \
+		$(SANITIZERS) $(LDFLAGS) $(CHECK_LIBS) $(ALL_LDLIBS)
+
+check: $(TARGET) $(CHECK_PROGS)
+	@set -e; for t in $(CHECK_PROGS); do \
+	  echo "[check] $$t"; \
+	  GST_PLUGIN_PATH_1_0="$(CURDIR)" GST_REGISTRY_FORK=no \
+	  GST_REGISTRY_1_0="$(CURDIR)/$(TESTS_DIR)/check/registry.bin" \
+	  ./$$t; \
+	done
+
 test: test-smoke
 
 test-smoke:
@@ -96,7 +130,15 @@ test-smoke:
 test-functional:
 	@bash "$(TESTS_DIR)/functional.sh"
 
-test-all: test-smoke test-functional
+test-all: check test-smoke test-functional
+
+$(BENCH_PROG): bench/bench_kernels.c gray16kernels.o gray16kernels.h
+	$(CC) $(ALL_CFLAGS) -I. \
+		-DBENCH_CFLAGS='"$(CSTD) $(OPT) $(ARCH_CFLAGS) $(SIMD_CFLAGS) $(CFLAGS)"' \
+		-o $@ $< gray16kernels.o $(SANITIZERS) $(LDFLAGS) $(ALL_LDLIBS) -lm
+
+bench:
+	@bash bench/run.sh
 
 # Code style helpers
 format:

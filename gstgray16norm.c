@@ -23,20 +23,8 @@
 #include "gray16_to_rgb_lut_jet.h"       /* gray16_to_rgb_jet */
 #include "gray16_to_rgb_lut_prism.h"     /* gray16_to_rgb_prism */
 
-/* Use intrinsics when available (compile-time selection). */
-#if defined(__ARM_NEON) || defined(__aarch64__)
-#include <arm_neon.h>
-#define GST_GRAY16NORM_HAVE_NEON 1
-#else
-#define GST_GRAY16NORM_HAVE_NEON 0
-#endif
+#include "gray16kernels.h"
 
-/* GCC/Clang vector extensions (portable vector types) */
-#if (defined(__GNUC__) || defined(__clang__)) && !defined(__IBMC__)
-#define GST_GRAY16NORM_HAVE_GNU_VECTOR 1
-#else
-#define GST_GRAY16NORM_HAVE_GNU_VECTOR 0
-#endif
 #ifndef PACKAGE
 #define PACKAGE "gray16norm"
 #endif
@@ -211,86 +199,11 @@ gst_gray16norm_transform_frame (GstVideoFilter * video_filter,
                       (unsigned) minPixelValue, (unsigned) maxPixelValue,
                       (unsigned) minmax_every_n);
     } else if (auto_range) {
-#if GST_GRAY16NORM_HAVE_NEON && defined(__aarch64__)
-      /* Vectorized min/max scan across full frame */
-      uint16x8_t minValueVector = vdupq_n_u16 (0xffffu);
-      uint16x8_t maxValueVector = vdupq_n_u16 (0x0000u);
-      for (gsize y = 0; y < height; y++) {
-        const guint8 *line = in_base + y * in_stride;
-        const guint16 *line16 = (const guint16 *) line;
-        gsize x = 0;
-        const gsize w8 = width & ~(gsize)7; /* multiple of 8 */
-        for (; x < w8; x += 8) {
-          uint16x8_t v = vld1q_u16 (line16 + x);
-          minValueVector = vminq_u16 (minValueVector, v);
-          maxValueVector = vmaxq_u16 (maxValueVector, v);
-        }
-        /* tail */
-        for (; x < width; x++) {
-          const guint16 v = line16[x];
-          if (v < minPixelValue) minPixelValue = v;
-          if (v > maxPixelValue) maxPixelValue = v;
-        }
-      }
-      /* Reduce vector mins/maxs and merge with scalar tails */
-      guint16 vmin_scalar = (guint16) vminvq_u16 (minValueVector);
-      guint16 vmax_scalar = (guint16) vmaxvq_u16 (maxValueVector);
-      if (vmin_scalar < minPixelValue) minPixelValue = vmin_scalar;
-      if (vmax_scalar > maxPixelValue) maxPixelValue = vmax_scalar;
-      GST_LOG_OBJECT (self, "auto-range: NEON min=%u max=%u",
+      gray16_minmax_simd (in_base, in_stride, width, height,
+          &minPixelValue, &maxPixelValue);
+      GST_LOG_OBJECT (self, "auto-range: %s min=%u max=%u",
+                      gray16_kernel_backend (GRAY16_KERNEL_MINMAX),
                       (unsigned) minPixelValue, (unsigned) maxPixelValue);
-#elif GST_GRAY16NORM_HAVE_GNU_VECTOR
-      /* GCC/Clang vector extensions path (vector_size(16) of u16).
-       * This path is architecture-agnostic and lets the compiler pick
-       * appropriate vector instructions where available. */
-      typedef unsigned short u16x8 __attribute__((vector_size(16)));
-      const u16x8 vmax_init = (u16x8){0,0,0,0,0,0,0,0};
-      const u16x8 vmin_init = (u16x8){0xFFFF,0xFFFF,0xFFFF,0xFFFF,0xFFFF,0xFFFF,0xFFFF,0xFFFF};
-      u16x8 vminv = vmin_init;
-      u16x8 vmaxv = vmax_init;
-      for (gsize y = 0; y < height; y++) {
-        const guint8 *line = in_base + y * in_stride;
-        const guint16 *line16 = (const guint16 *) line;
-        gsize x = 0;
-        const gsize w8 = width & ~(gsize)7;
-        for (; x < w8; x += 8) {
-          /* Unaligned-safe load via memcpy to avoid strict-aliasing/alignment UB */
-          u16x8 v;
-          __builtin_memcpy(&v, line16 + x, sizeof(v));
-          u16x8 mask_lt = (u16x8) (v < vminv);
-          u16x8 mask_gt = (u16x8) (v > vmaxv);
-          /* select: new_min = mask_lt ? v : vminv */
-          vminv = (u16x8) ((vminv & ~mask_lt) | (v & mask_lt));
-          vmaxv = (u16x8) ((vmaxv & ~mask_gt) | (v & mask_gt));
-        }
-        /* tail */
-        for (; x < width; x++) {
-          const guint16 v = line16[x];
-          if (v < minPixelValue) minPixelValue = v;
-          if (v > maxPixelValue) maxPixelValue = v;
-        }
-      }
-      /* Reduce vector mins/maxs and merge with scalar tails */
-      guint16 tmpmin[8];
-      guint16 tmpmax[8];
-      __builtin_memcpy(tmpmin, &vminv, sizeof(tmpmin));
-      __builtin_memcpy(tmpmax, &vmaxv, sizeof(tmpmax));
-      for (int i = 0; i < 8; i++) {
-        if (tmpmin[i] < minPixelValue) minPixelValue = tmpmin[i];
-        if (tmpmax[i] > maxPixelValue) maxPixelValue = tmpmax[i];
-      }
-      GST_LOG_OBJECT (self, "auto-range: GNU-Vector min=%u max=%u",
-                      (unsigned) minPixelValue, (unsigned) maxPixelValue);
-#else
-      for (gsize y = 0; y < height; y++) {
-        const guint8 *line = in_base + y * in_stride;
-        for (gsize x = 0; x < width; x++) {
-          const guint16 v = GST_READ_UINT16_LE (line + (x << 1));
-          if (v < minPixelValue) minPixelValue = v;
-          if (v > maxPixelValue) maxPixelValue = v;
-        }
-      }
-#endif
       self->last_min = minPixelValue;
       self->last_max = maxPixelValue;
       self->have_minmax = TRUE;
@@ -532,77 +445,10 @@ gst_gray16norm_transform_frame (GstVideoFilter * video_filter,
       return GST_FLOW_OK;
     }
 
-    /* General path: fixed-point scaling without per-pixel division */
-    const guint32 range = (guint32) (maxPixelValue - minPixelValue);
-
-#if GST_GRAY16NORM_HAVE_NEON && defined(__aarch64__)
-    /* NEON path: Q16 factor: val = ((t * scale_q16) + 2^15) >> 16; then narrow/saturate.
-     * t <= range keeps t * scale_q16 below 2^32. */
-    const guint32 scale_q16 = ((255u << 16) + (range >> 1)) / range;
-    const uint16x8_t vmin_dup = vdupq_n_u16 ((uint16_t) minPixelValue);
-    const uint32x4_t vscale_dup = vdupq_n_u32 (scale_q16);
-    const uint16x8_t vrange_dup = vdupq_n_u16 ((uint16_t) range);
-    const uint32x4_t vround_dup = vdupq_n_u32 (1u << 15);
-    GST_LOG_OBJECT (self, "normalize: NEON scale_q16=%u (range=%u)",
-                    (unsigned) scale_q16, (unsigned) range);
-
-    for (gsize y = 0; y < height; y++) {
-      const guint8 *in_line_u8 = in_base + y * in_stride;
-      guint8 *out_line = out_base + y * out_stride;
-      const guint16 *in_line = (const guint16 *) in_line_u8;
-      gsize x = 0;
-      const gsize w8 = width & ~(gsize)7;
-      for (; x < w8; x += 8) {
-        uint16x8_t vin = vld1q_u16 (in_line + x);
-        /* t = clamp(v - min, 0..range) */
-        uint16x8_t t = vqsubq_u16 (vin, vmin_dup);
-        t = vminq_u16 (t, vrange_dup);
-        /* widen to 32 bits, then round + t * scale */
-        uint32x4_t lo = vmlaq_u32 (vround_dup, vmovl_u16 (vget_low_u16 (t)), vscale_dup);
-        uint32x4_t hi = vmlaq_u32 (vround_dup, vmovl_u16 (vget_high_u16 (t)), vscale_dup);
-        uint16x4_t lo16 = vshrn_n_u32 (lo, 16);
-        uint16x4_t hi16 = vshrn_n_u32 (hi, 16);
-        uint16x8_t packed16 = vcombine_u16 (lo16, hi16);
-        /* narrow with saturation to [0..255] */
-        uint8x8_t packed8 = vqmovn_u16 (packed16);
-        vst1_u8 (out_line + x, packed8);
-      }
-      /* tail */
-      for (; x < width; x++) {
-        const guint16 v = in_line[x];
-        if (v <= minPixelValue) {
-          out_line[x] = 0;
-        } else if (v >= maxPixelValue) {
-          out_line[x] = 255;
-        } else {
-          const guint32 t = (guint32) (v - minPixelValue);
-          const guint32 val = (t * scale_q16 + (1u << 15)) >> 16;
-          out_line[x] = (val > 255u) ? 255u : (guint8) val;
-        }
-      }
-    }
-#else
-    const guint64 scale_fp = (((guint64)255) << 32) / range; /* Q32.32 */
-    const guint64 bias = (1ULL << 31); /* half-up rounding */
-
-    for (gsize y = 0; y < height; y++) {
-      const guint8 *in_line = in_base + y * in_stride;
-      guint8 *out_line = out_base + y * out_stride;
-      for (gsize x = 0; x < width; x++) {
-        const guint16 v = GST_READ_UINT16_LE (in_line + (x << 1));
-        if (v <= minPixelValue) {
-          out_line[x] = 0;
-        } else if (v >= maxPixelValue) {
-          out_line[x] = 255;
-        } else {
-          const guint32 t = (guint32) (v - minPixelValue);
-          const guint64 prod = ((guint64) t) * scale_fp + bias;
-          const guint32 val = (guint32) (prod >> 32);
-          out_line[x] = (val > 255u) ? 255u : (guint8) val; /* safety clamp */
-        }
-      }
-    }
-#endif
+    gray16_norm8_simd (in_base, in_stride, out_base, out_stride,
+        width, height, minPixelValue, maxPixelValue);
+    GST_LOG_OBJECT (self, "normalize: %s",
+                    gray16_kernel_backend (GRAY16_KERNEL_NORM8));
 
     return GST_FLOW_OK;
 }

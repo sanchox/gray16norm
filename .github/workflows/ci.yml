@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.runner }}, SIMD=${{ matrix.simd }}${{ matrix.sanitize && ', sanitizers' || '' }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        simd: [1, 0]
+        sanitize: [false]
+        include:
+          - runner: ubuntu-24.04
+            simd: 1
+            sanitize: true
+          - runner: ubuntu-24.04-arm
+            simd: 1
+            sanitize: true
+    env:
+      SIMD: ${{ matrix.simd }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-tools gstreamer1.0-plugins-base \
+            python3-numpy python3-matplotlib
+
+      - name: Build
+        run: make
+
+      - name: Unit and element tests
+        if: ${{ !matrix.sanitize }}
+        run: make check
+
+      - name: Unit and element tests with sanitizers
+        if: ${{ matrix.sanitize }}
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          make clean
+          make check OPT="-O1 -g -fno-omit-frame-pointer" \
+            SANITIZERS="-fsanitize=address,undefined -fno-sanitize-recover=undefined"
+
+      - name: Pipeline tests
+        if: ${{ !matrix.sanitize }}
+        run: make test-smoke test-functional
