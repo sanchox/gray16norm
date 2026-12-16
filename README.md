@@ -159,34 +159,54 @@ export GST_PLUGIN_PATH="$HOME/.local/lib/gstreamer-1.0${GST_PLUGIN_PATH:+:$GST_P
 
 ## Tests
 
-Lightweight shell tests live under `tests/` and avoid system-wide install by exporting `GST_PLUGIN_PATH` to the repository root.
+All tests use the plugin in the repository root (no install).
 
-- `make test` / `make test-smoke`: build and run `gst-inspect-1.0` for each element; fail if an element is missing
-- `make test-functional`: short `gst-launch-1.0` pipelines; fail if a pipeline fails
-- `make test-all`: run both
+- `make check`: kernel tests and element tests (`tests/check/`, GstCheck and GstHarness).
+  - Kernel tests: each accelerated kernel must give the same bytes as the C kernel. The C kernels must match exact arithmetic. Inputs cover all 65536 values, widths around the 8-pixel vector size, row padding and unaligned rows. Writes outside the row are errors.
+  - Element tests: the output of each element must match values from exact arithmetic, for all output formats, odd widths, row strides, property changes during playback, empty ranges and caps changes.
+- `make test-smoke`: run `gst-inspect-1.0` for each element; fail if an element is missing.
+- `make test-functional`: short `gst-launch-1.0` pipelines; fail if a pipeline fails.
+- `make test-all`: all of the above.
+
+Test variants:
+
+```bash
+make SIMD=0 check                 # C kernels only
+make clean
+ASAN_OPTIONS=detect_leaks=0 make check OPT="-O1 -g" \
+  SANITIZERS="-fsanitize=address,undefined"
+```
+
+The workflow `.github/workflows/ci.yml` runs the tests on x86-64 and arm64 (GitHub-hosted runners), with SIMD on and off, and with sanitizers.
 
 ## Benchmarks
 
-`bench/run.sh` builds several plugin variants and measures the time per frame of each element (1920x1080 GRAY16). On aarch64 it also runs `bench/neon_bench.c`, which compares the accuracy and speed of the NEON normalization kernels.
+`make bench` (or `bash bench/run.sh`) measures 1920x1080 frames:
 
-- Variants: `predma` (commit bdfcb18), `orig` (commit 25ac6dd), `cur` (HEAD), and HEAD with the patches in `bench/variants/`: `nodma` (no DMABuf code), `q8` and `norm16` (other NEON kernels).
-- Environment variables: `OUT` (output directory, default `bench/out`), `RUNS` (default 7), `FRAMES` (default 300), `VARIANTS` and `CONFIGS` (comma-separated names, default all), `MAKE_OPT` (`OPT` value for the variant builds).
-- The workflow `.github/workflows/arm64-bench.yml` runs the script on a GitHub-hosted arm64 runner (`ubuntu-24.04-arm`). It writes the results to the job summary and to the `arm64-bench` artifact.
+- Kernels (`bench/bench_kernels.c`): each version of each kernel. On aarch64 it also measures two other NEON versions of the GRAY16 -> GRAY8 mapping: `neon-q8` (8-bit factor, error up to 57 levels) and `neon-norm16` (16-bit factor and a rounding shift). The process runs on one CPU. Each round takes one sample of every version in random order. The table shows the median of the rounds with a 95% confidence interval, the median of the per-round time ratios to the C version, and the maximum error against the C version.
+- Elements (`bench/bench.c`): time per frame of each element, for the plugin built with SIMD kernels (`simd`), with C kernels only (`c`) and, if `BASE_REF` is set, from that git ref (`base`). Ratios are paired by round.
 
-```bash
-bash bench/run.sh
-```
+Environment variables: `OUT` (default `bench/out`), `KERNEL_ROUNDS` (default 31), `RUNS` (default 15), `FRAMES` (default 300), `BASE_REF`.
+
+The workflow `.github/workflows/bench.yml` runs the benchmarks on x86-64 and arm64 runners and compares with the previous commit. The results are in the job summary and in the artifacts.
+
+Element times also depend on the placement of code and data in memory. On some machines, two builds that run the same number of instructions differ by up to 30%. To compare kernel versions, use the kernel benchmark.
 
 ## SIMD backends and performance
 
-Two portable acceleration paths are used:
-- GNU Vector Extensions (GCC/Clang `vector_size` types): default on x86 and non-NEON targets.
-- ARM NEON (aarch64/ARMv8).
+The pixel kernels are in `gray16kernels.c`. Each kernel has a C version and an accelerated version. Both give the same bytes.
 
-Implementation notes:
-- Two-pass, allocation-free algorithm in auto mode (min/max then normalize).
-- Manual mode full-range [0, 65535] uses a fast path `v >> 8`.
-- Fixed-point scaling on hot paths: scalar Q32.32; NEON path uses Q16 scaling with rounding (within +/-1 LSB of the exact value; saturates to [0..255]).
+| Kernel | aarch64 | armv7 with NEON | x86-64 and other GCC/Clang targets |
+|---|---|---|---|
+| min/max (auto range) | NEON | GNU vector | GNU vector |
+| AND/OR (bit window) | NEON | NEON | GNU vector |
+| GRAY16 -> GRAY8 mapping | NEON | C | C |
+| bit window extraction | NEON | NEON | GNU vector |
+
+- `make SIMD=0` builds the C kernels only. Big-endian hosts use the C kernels.
+- GRAY16 -> GRAY8 mapping: `(t * s + 2^15) >> 16` with `t = v - min` and `s = round(255 * 2^16 / (max - min))`. The result differs from exact rounding by 1 level at most.
+- Manual mode with the full range [0, 65535] uses `v >> 8`.
+- 32-bit color output uses a packed 65536-entry LUT. The element builds it again when the range, palette or format changes.
 
 ## NEON build notes
 
@@ -209,16 +229,19 @@ If NEON is unavailable, the plugin falls back to scalar paths automatically.
 
 ```
 .
-|-- Makefile              # build/install targets
+|-- Makefile              # build, test and benchmark targets
 |-- README.md             # this document
 |-- gstgray16plugin.c     # plugin registration
 |-- gstgray16norm.c       # GRAY8 and RGB output implementation
 |-- gstgray16window.c     # GRAY16 -> GRAY8 bit-window extractor
 |-- gstgray16color.c      # direct GRAY16 -> RGB via LUT
+|-- gray16kernels.[ch]    # pixel kernels: C and SIMD versions
 |-- lut_gen.py            # palette LUT header generator
-`-- tests/                # shell tests
-    |-- smoke.sh
-    `-- functional.sh
+|-- tests/
+|   |-- check/            # GstCheck kernel and element tests
+|   |-- smoke.sh
+|   `-- functional.sh
+`-- bench/                # kernel and element benchmarks
 ```
 
 ## Code style and linters
