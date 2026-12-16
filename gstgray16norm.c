@@ -199,8 +199,13 @@ gst_gray16norm_transform_frame (GstVideoFilter * video_filter,
                       (unsigned) minPixelValue, (unsigned) maxPixelValue,
                       (unsigned) minmax_every_n);
     } else if (auto_range) {
+      /* Separate outputs keep the address of minPixelValue and maxPixelValue
+       * private, so the compiler keeps them in registers in the pixel loops. */
+      guint16 scan_min, scan_max;
       gray16_minmax_simd (in_base, in_stride, width, height,
-          &minPixelValue, &maxPixelValue);
+          &scan_min, &scan_max);
+      minPixelValue = scan_min;
+      maxPixelValue = scan_max;
       GST_LOG_OBJECT (self, "auto-range: %s min=%u max=%u",
                       gray16_kernel_backend (GRAY16_KERNEL_MINMAX),
                       (unsigned) minPixelValue, (unsigned) maxPixelValue);
