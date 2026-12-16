@@ -8,6 +8,7 @@
 *.dylib
 
 gray16_to_rgb_lut*.h
+bench/out/
 
 # Debug/IDE
 *.dSYM/

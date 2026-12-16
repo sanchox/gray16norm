@@ -1,0 +1,60 @@
+name: arm64 benchmark
+
+on:
+  push:
+    paths:
+      - "bench/**"
+      - ".github/workflows/arm64-bench.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-tools gstreamer1.0-plugins-base \
+            python3-numpy python3-matplotlib
+
+      - name: Show CPU
+        run: |
+          lscpu
+          nproc
+
+      - name: Build and test
+        run: make test-all
+
+      - name: Run benchmarks
+        run: bash bench/run.sh
+
+      - name: Write job summary
+        if: always()
+        run: |
+          {
+            echo '## NEON kernels'
+            echo '```'
+            cat bench/out/neon.txt || true
+            echo '```'
+            cat bench/out/summary.txt || true
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: arm64-bench
+          path: |
+            bench/out/results.csv
+            bench/out/summary.txt
+            bench/out/neon.txt

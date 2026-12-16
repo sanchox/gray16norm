@@ -165,6 +165,18 @@ Lightweight shell tests live under `tests/` and avoid system-wide install by exp
 - `make test-functional`: short `gst-launch-1.0` pipelines; fail if a pipeline fails
 - `make test-all`: run both
 
+## Benchmarks
+
+`bench/run.sh` builds several plugin variants and measures the time per frame of each element (1920x1080 GRAY16). On aarch64 it also runs `bench/neon_bench.c`, which compares the accuracy and speed of the NEON normalization kernels.
+
+- Variants: `predma` (commit bdfcb18), `orig` (commit 25ac6dd), `cur` (HEAD), and HEAD with the patches in `bench/variants/`: `nodma` (no DMABuf code), `q8` and `norm16` (other NEON kernels).
+- Environment variables: `OUT` (output directory, default `bench/out`), `RUNS` (default 7), `FRAMES` (default 300).
+- The workflow `.github/workflows/arm64-bench.yml` runs the script on a GitHub-hosted arm64 runner (`ubuntu-24.04-arm`). It writes the results to the job summary and to the `arm64-bench` artifact.
+
+```bash
+bash bench/run.sh
+```
+
 ## SIMD backends and performance
 
 Two portable acceleration paths are used:
