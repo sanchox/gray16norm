@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 /*
- * GstGray16Window — GRAY16_LE → GRAY8 bit-window extractor
+ * GstGray16Window: GRAY16_LE -> GRAY8 bit-window extractor
  *
  * Algorithm (per frame):
  *   and_mask = bitwise AND of all 16-bit pixel values
@@ -158,7 +158,7 @@ gst_gray16window_transform_frame (GstVideoFilter * vfilter,
       v_and = vandq_u16 (v_and, v);
       v_or  = vorrq_u16 (v_or,  v);
     }
-    /* horizontal reduce in scalar to keep it simple and correct */
+    /* horizontal reduce in scalar */
     guint16 tmp_and[8];
     guint16 tmp_or [8];
     vst1q_u16 (tmp_and, v_and);
@@ -189,7 +189,7 @@ gst_gray16window_transform_frame (GstVideoFilter * vfilter,
     const gsize n16 = width;
     for (; x + 8 <= n16; x += 8) {
       u16x8 v;
-      /* use memcpy to avoid potential unaligned UB */
+      /* memcpy: unaligned-safe load */
       memcpy(&v, p16 + x, sizeof(v));
       v_and &= v;
       v_or  |= v;
@@ -388,5 +388,3 @@ gst_gray16window_init (GstGray16Window * self)
 {
   (void) self;
 }
-
-/* Type is exported for registration from gstgray16plugin.c */

@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 /*
- * Plugin registration unit
- *
- * Registers all elements that comprise this plugin. Moved out of
- * gstgray16norm.c per project request to keep element code separate
- * from plugin boilerplate.
+ * Plugin registration: registers all elements of this plugin.
  */
 
 #include <gst/gst.h>
 
-/* Some environments expect PACKAGE to be defined for GST_PLUGIN_DEFINE */
+/* GST_PLUGIN_DEFINE requires PACKAGE */
 #ifndef PACKAGE
 #define PACKAGE "gray16norm"
 #endif

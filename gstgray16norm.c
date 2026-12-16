@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 /*
- * GstGray16Norm — GRAY16_LE → GRAY8 normalization
+ * GstGray16Norm: GRAY16_LE -> GRAY8 or RGB normalization
  *
- * A simple GStreamer video filter that normalizes 16-bit grayscale frames
- * to 8-bit using either auto (per-frame min/max) or manual range.
+ * Maps 16-bit grayscale frames to GRAY8, or to RGB through a palette LUT,
+ * with an auto (per-frame min/max) or manual input range.
  */
 
 #include <gst/gst.h>
@@ -30,8 +30,6 @@
 #else
 #define GST_GRAY16NORM_HAVE_NEON 0
 #endif
-
-/* X86-specific SSE2 path has been removed. Use GNU Vector Extensions on x86. */
 
 /* GCC/Clang vector extensions (portable vector types) */
 #if (defined(__GNUC__) || defined(__clang__)) && !defined(__IBMC__)
@@ -67,13 +65,13 @@ typedef struct GstGray16Norm {
 	GstVideoInfo in_info;
 	GstVideoInfo out_info;
 
-	/* Cached state across frames to cut per-frame work */
-	/* Last computed min/max (when auto_range=true). Used when skipping scans. */
+	/* Last computed min/max (auto_range=true), reused between scans. */
 	guint16 last_min;
 	guint16 last_max;
-	/* Recompute min/max every Nth frame (1 = every frame). Configurable. */
+	gboolean have_minmax;
+	/* Recompute min/max every Nth frame (1 = every frame). */
 	guint    minmax_every_n;
-	guint64  frame_index;
+	guint    frames_since_minmax;
 
 	/* Packed per-frame LUT cache for 32-bit color outputs (size 65536). */
 	guint32 *cached_frame_lut;
@@ -117,8 +115,6 @@ GST_STATIC_PAD_TEMPLATE (
         GST_STATIC_CAPS ("video/x-raw, format=(string){ GRAY8, RGB, BGR, RGBx, BGRx, RGBA, BGRA }")
         );
 
-/* No separate helper: transform is optimized to be two-pass, stride-aware, and allocation-free. */
-
 /* --- GstVideoFilter::set_info --- */
 
 static gboolean
@@ -130,6 +126,8 @@ gst_gray16norm_set_info (GstVideoFilter * video_filter,
 
 	self->in_info = *in_info;
 	self->out_info = *out_info;
+	self->have_minmax = FALSE;
+	self->frames_since_minmax = 0;
 
 	if (GST_VIDEO_INFO_FORMAT (in_info) != GST_VIDEO_FORMAT_GRAY16_LE) {
 		GST_ERROR_OBJECT (self, "Only GRAY16_LE supported on sink");
@@ -175,40 +173,44 @@ gst_gray16norm_transform_frame (GstVideoFilter * video_filter,
                 width, height);
         return GST_FLOW_ERROR;
     }
-    /* number of pixels not needed explicitly in the new implementation */
+
+    GST_OBJECT_LOCK (self);
+    const gboolean auto_range = self->auto_range;
+    const guint16 black_level = self->black_level;
+    const guint16 white_level = self->white_level;
+    const GstGray16NormPalette palette = self->palette;
+    const guint minmax_every_n = self->minmax_every_n;
+    GST_OBJECT_UNLOCK (self);
 
     GST_LOG_OBJECT (self, "frame %" G_GSIZE_FORMAT "x%" G_GSIZE_FORMAT
             " auto=%d black=%u white=%u",
-            width, height, self->auto_range,
-            (unsigned) self->black_level,
-            (unsigned) self->white_level);
+            width, height, auto_range,
+            (unsigned) black_level,
+            (unsigned) white_level);
 
-    if (G_UNLIKELY (!self->auto_range && self->white_level <= self->black_level)) {
-        GST_WARNING_OBJECT (self, "white-level (=%u) <= black-level (=%u); output will be black",
-                (unsigned) self->white_level, (unsigned) self->black_level);
+    if (G_UNLIKELY (!auto_range && white_level <= black_level)) {
+        GST_WARNING_OBJECT (self, "white-level (=%u) <= black-level (=%u); output will be constant",
+                (unsigned) white_level, (unsigned) black_level);
     }
 
     /* Determine min/max (with optional decimation via minmax-every-n) */
-    guint16 minPixelValue = self->auto_range ? 0xffff : self->black_level;
-    guint16 maxPixelValue = self->auto_range ? 0x0000 : self->white_level;
-
-    /* Frame index increments even if auto_range is off (harmless) */
-    const guint64 cur_index = ++self->frame_index;
+    guint16 minPixelValue = auto_range ? 0xffff : black_level;
+    guint16 maxPixelValue = auto_range ? 0x0000 : white_level;
 
     gboolean recompute_minmax = FALSE;
-    if (self->auto_range) {
-      /* Recompute exact min/max this frame? */
-      recompute_minmax = (self->minmax_every_n <= 1) || (cur_index % (guint64) self->minmax_every_n == 0);
+    if (auto_range) {
+      recompute_minmax = !self->have_minmax ||
+          ++self->frames_since_minmax >= minmax_every_n;
     }
 
-    if (self->auto_range && !recompute_minmax) {
+    if (auto_range && !recompute_minmax) {
       /* Reuse cached min/max from the last computed frame */
       minPixelValue = self->last_min;
       maxPixelValue = self->last_max;
       GST_LOG_OBJECT (self, "reuse min/max: min=%u max=%u (every-n=%u)",
                       (unsigned) minPixelValue, (unsigned) maxPixelValue,
-                      (unsigned) self->minmax_every_n);
-    } else if (self->auto_range) {
+                      (unsigned) minmax_every_n);
+    } else if (auto_range) {
 #if GST_GRAY16NORM_HAVE_NEON && defined(__aarch64__)
       /* Vectorized min/max scan across full frame */
       uint16x8_t minValueVector = vdupq_n_u16 (0xffffu);
@@ -289,27 +291,19 @@ gst_gray16norm_transform_frame (GstVideoFilter * video_filter,
         }
       }
 #endif
-      /* Cache computed min/max for future frames if decimation is enabled */
       self->last_min = minPixelValue;
       self->last_max = maxPixelValue;
+      self->have_minmax = TRUE;
+      self->frames_since_minmax = 0;
     }
 
-    /* Degenerate range: fill zeros quickly */
-    if (G_UNLIKELY (maxPixelValue <= minPixelValue)) {
-      const GstVideoFormat fmt = GST_VIDEO_INFO_FORMAT (&self->out_info);
-      gsize bpp = 1;
-      switch (fmt) {
-        case GST_VIDEO_FORMAT_RGB:
-        case GST_VIDEO_FORMAT_BGR: bpp = 3; break;
-        case GST_VIDEO_FORMAT_RGBx:
-        case GST_VIDEO_FORMAT_BGRx:
-        case GST_VIDEO_FORMAT_RGBA:
-        case GST_VIDEO_FORMAT_BGRA: bpp = 4; break;
-        default: bpp = 1; break;
-      }
+    /* Degenerate range: every pixel maps to index 0 */
+    const gboolean degenerate = (maxPixelValue <= minPixelValue);
+    if (G_UNLIKELY (degenerate) &&
+        GST_VIDEO_INFO_FORMAT (&self->out_info) == GST_VIDEO_FORMAT_GRAY8) {
       for (gsize y = 0; y < height; y++) {
         guint8 *out_line = out_base + y * out_stride;
-        memset (out_line, 0, (size_t) (width * bpp));
+        memset (out_line, 0, (size_t) width);
       }
       return GST_FLOW_OK;
     }
@@ -320,11 +314,11 @@ gst_gray16norm_transform_frame (GstVideoFilter * video_filter,
       if (ofmt == GST_VIDEO_FORMAT_RGB || ofmt == GST_VIDEO_FORMAT_BGR ||
           ofmt == GST_VIDEO_FORMAT_RGBx || ofmt == GST_VIDEO_FORMAT_BGRx ||
           ofmt == GST_VIDEO_FORMAT_RGBA || ofmt == GST_VIDEO_FORMAT_BGRA) {
-      const guint32 range = (guint32) (maxPixelValue - minPixelValue);
+      const guint32 range = degenerate ? 0u : (guint32) (maxPixelValue - minPixelValue);
 
       /* Pick LUT pointer based on palette */
       const uint8_t (*lut)[3] = NULL;
-      switch (self->palette) {
+      switch (palette) {
         case GST_GRAY16NORM_PALETTE_TURBO:   lut = gray16_to_rgb; break;
         case GST_GRAY16NORM_PALETTE_VIRIDIS: lut = gray16_to_rgb_viridis; break;
         case GST_GRAY16NORM_PALETTE_MAGMA:   lut = gray16_to_rgb_magma; break;
@@ -333,7 +327,7 @@ gst_gray16norm_transform_frame (GstVideoFilter * video_filter,
         default:                              lut = gray16_to_rgb; break;
       }
 
-      /* Helper lambdas (C99 inline) for writing one pixel */
+      /* Pixel packing helpers */
       #define PACK_RGB(r,g,b)   do { out_line[off+0]=(r); out_line[off+1]=(g); out_line[off+2]=(b); } while(0)
       #define PACK_BGR(r,g,b)   do { out_line[off+0]=(b); out_line[off+1]=(g); out_line[off+2]=(r); } while(0)
       /* For 32-bit formats, pack values so that in LITTLE-ENDIAN memory
@@ -349,7 +343,7 @@ gst_gray16norm_transform_frame (GstVideoFilter * video_filter,
       #define PACK_BGRA(r,g,b)  ((guint32)(0xFF000000u | ((guint32)(b)) | ((guint32)(g) << 8) | ((guint32)(r) << 16)))
 
       /* Fast path: full range manual mapping (index == v) */
-      if (G_UNLIKELY (!self->auto_range && minPixelValue == 0 && maxPixelValue == 65535)) {
+      if (G_UNLIKELY (!auto_range && minPixelValue == 0 && maxPixelValue == 65535)) {
         for (gsize y = 0; y < height; y++) {
           const guint8 *in_line = in_base + y * in_stride;
           guint8 *out_line = out_base + y * out_stride;
@@ -394,13 +388,8 @@ gst_gray16norm_transform_frame (GstVideoFilter * video_filter,
         return GST_FLOW_OK;
       }
 
-      /* General case: compute normalized index in [0..65535] without per-pixel division
-       * idx = round((v - min) * 65535 / range). We approximate division by a fixed-point
-       * reciprocal computed once per frame. */
-      /* Protect against degenerate range */
-      if (G_UNLIKELY (range == 0u)) {
-        /* Flat frame: map everything to either 0 or 65535 depending on relation to min/max */
-        const guint16 flat_idx = 0u; /* all pixels equal; choose 0 for consistency */
+      if (G_UNLIKELY (degenerate)) {
+        const guint16 flat_idx = 0u;
         for (gsize y = 0; y < height; y++) {
           guint8 *out_line = out_base + y * out_stride;
           if (ofmt == GST_VIDEO_FORMAT_RGB || ofmt == GST_VIDEO_FORMAT_BGR) {
@@ -426,11 +415,7 @@ gst_gray16norm_transform_frame (GstVideoFilter * video_filter,
         return GST_FLOW_OK;
       }
 
-      /* Fixed-point reciprocal in Q24 (8.24 format):
-       * recip ≈ (65535 << 24) / range with rounding, but to avoid overflow in (t * recip),
-       * we compute recip = ((1u<<24) + range/2) / range and then scale by 65535 via the t domain
-       * as: idx = ((t * recip) * 65535 + (1<<23)) >> 24. However, to keep it fast, we fold 65535
-       * into the reciprocal directly: recip65535 = (65535u << 24) / range. */
+      /* idx = round ((v - min) * 65535 / range) with a Q24 reciprocal */
       const guint32 recip65535 = (guint32) (((guint64)65535u << 24) / (guint64) range);
 
       /* 32-bit color formats: build or reuse packed LUT to avoid per-pixel math. */
@@ -439,7 +424,7 @@ gst_gray16norm_transform_frame (GstVideoFilter * video_filter,
         gboolean need_rebuild = TRUE;
         if (self->lut_valid &&
             self->lut_min == minPixelValue && self->lut_max == maxPixelValue &&
-            self->lut_palette == self->palette && self->lut_format == ofmt) {
+            self->lut_palette == palette && self->lut_format == ofmt) {
           need_rebuild = FALSE;
         }
 
@@ -468,7 +453,7 @@ gst_gray16norm_transform_frame (GstVideoFilter * video_filter,
           self->lut_valid  = TRUE;
           self->lut_min    = minPixelValue;
           self->lut_max    = maxPixelValue;
-          self->lut_palette= self->palette;
+          self->lut_palette= palette;
           self->lut_format = ofmt;
         }
 
@@ -476,7 +461,7 @@ gst_gray16norm_transform_frame (GstVideoFilter * video_filter,
           const guint16 * restrict in_line = (const guint16 *) (in_base + y * in_stride);
           guint32 * restrict out32 = (guint32 *) (out_base + y * out_stride);
           gsize x = 0;
-          /* Unroll by 8 for better ILP; add light prefetching */
+          /* Unroll by 8 with prefetch */
           for (; x + 8 <= width; x += 8) {
             /* Prefetch next input chunk and a few LUT entries ahead */
             __builtin_prefetch (in_line + x + 16);
@@ -534,9 +519,8 @@ gst_gray16norm_transform_frame (GstVideoFilter * video_filter,
       }
     }
 
-    /* Below: GRAY8 output path (original behavior) */
-    /* Fast path for the common full-range manual mapping: v >> 8 */
-    if (G_LIKELY (!self->auto_range && minPixelValue == 0 && maxPixelValue == 65535)) {
+    /* GRAY8 output. Fast path for the full-range manual mapping: v >> 8 */
+    if (G_LIKELY (!auto_range && minPixelValue == 0 && maxPixelValue == 65535)) {
       for (gsize y = 0; y < height; y++) {
         const guint8 *in_line = in_base + y * in_stride;
         guint8 *out_line = out_base + y * out_stride;
@@ -552,15 +536,15 @@ gst_gray16norm_transform_frame (GstVideoFilter * video_filter,
     const guint32 range = (guint32) (maxPixelValue - minPixelValue);
 
 #if GST_GRAY16NORM_HAVE_NEON && defined(__aarch64__)
-    /* NEON path: use Q8 factor: val = ((t * scale_q8) + 128) >> 8; then narrow/saturate */
-    const guint32 N = 255u << 8; /* 65280 */
-    const guint16 scale_q8 = (guint16) ((N + (range >> 1)) / range);
+    /* NEON path: Q16 factor: val = ((t * scale_q16) + 2^15) >> 16; then narrow/saturate.
+     * t <= range keeps t * scale_q16 below 2^32. */
+    const guint32 scale_q16 = ((255u << 16) + (range >> 1)) / range;
     const uint16x8_t vmin_dup = vdupq_n_u16 ((uint16_t) minPixelValue);
-    const uint16x8_t vscale_dup = vdupq_n_u16 (scale_q8);
+    const uint32x4_t vscale_dup = vdupq_n_u32 (scale_q16);
     const uint16x8_t vrange_dup = vdupq_n_u16 ((uint16_t) range);
-    const uint32x4_t vround_dup = vdupq_n_u32 (128u);
-    GST_LOG_OBJECT (self, "normalize: NEON scale_q8=%u (range=%u)",
-                    (unsigned) scale_q8, (unsigned) range);
+    const uint32x4_t vround_dup = vdupq_n_u32 (1u << 15);
+    GST_LOG_OBJECT (self, "normalize: NEON scale_q16=%u (range=%u)",
+                    (unsigned) scale_q16, (unsigned) range);
 
     for (gsize y = 0; y < height; y++) {
       const guint8 *in_line_u8 = in_base + y * in_stride;
@@ -573,13 +557,11 @@ gst_gray16norm_transform_frame (GstVideoFilter * video_filter,
         /* t = clamp(v - min, 0..range) */
         uint16x8_t t = vqsubq_u16 (vin, vmin_dup);
         t = vminq_u16 (t, vrange_dup);
-        /* 16x16 -> 32 */
-        uint32x4_t lo = vmull_u16 (vget_low_u16 (t), vget_low_u16 (vscale_dup));
-        uint32x4_t hi = vmull_u16 (vget_high_u16 (t), vget_high_u16 (vscale_dup));
-        lo = vaddq_u32 (lo, vround_dup);
-        hi = vaddq_u32 (hi, vround_dup);
-        uint16x4_t lo16 = vshrn_n_u32 (lo, 8);
-        uint16x4_t hi16 = vshrn_n_u32 (hi, 8);
+        /* widen to 32 bits, then round + t * scale */
+        uint32x4_t lo = vmlaq_u32 (vround_dup, vmovl_u16 (vget_low_u16 (t)), vscale_dup);
+        uint32x4_t hi = vmlaq_u32 (vround_dup, vmovl_u16 (vget_high_u16 (t)), vscale_dup);
+        uint16x4_t lo16 = vshrn_n_u32 (lo, 16);
+        uint16x4_t hi16 = vshrn_n_u32 (hi, 16);
         uint16x8_t packed16 = vcombine_u16 (lo16, hi16);
         /* narrow with saturation to [0..255] */
         uint8x8_t packed8 = vqmovn_u16 (packed16);
@@ -594,7 +576,7 @@ gst_gray16norm_transform_frame (GstVideoFilter * video_filter,
           out_line[x] = 255;
         } else {
           const guint32 t = (guint32) (v - minPixelValue);
-          const guint32 val = (t * (guint32) scale_q8 + 128u) >> 8;
+          const guint32 val = (t * scale_q16 + (1u << 15)) >> 16;
           out_line[x] = (val > 255u) ? 255u : (guint8) val;
         }
       }
@@ -633,7 +615,7 @@ gst_gray16norm_transform_caps (GstBaseTransform * trans,
 		GstCaps * caps,
 		GstCaps * filter)
 {
-	/* ANY caps on input → use template caps for the opposite side */
+	/* ANY caps on input: use template caps for the opposite side */
 	if (gst_caps_is_any (caps)) {
 		GstCaps *tmpl;
 
@@ -673,8 +655,7 @@ gst_gray16norm_transform_caps (GstBaseTransform * trans,
 	   for (guint k=0;k<G_N_ELEMENTS(fmts);k++) {
 	     GstStructure *sc = gst_structure_copy (s);
 	     gst_structure_set (sc, "format", G_TYPE_STRING, fmts[k], NULL);
-	     /* We are moving away from YUV/GRAY16 semantics. Drop YUV-specific
-	      * negotiation fields that confuse downstream (e.g. colorimetry on RGB). */
+	     /* Output caps carry no input colorimetry fields */
 	     gst_structure_remove_field (sc, "colorimetry");
 	     gst_structure_remove_field (sc, "chroma-site");
 	     gst_structure_remove_field (sc, "range");
@@ -684,7 +665,7 @@ gst_gray16norm_transform_caps (GstBaseTransform * trans,
 			/* From src caps to sink caps */
 			GstStructure *s2 = gst_structure_copy (s);
 			gst_structure_set (s2, "format", G_TYPE_STRING, "GRAY16_LE", NULL);
-			/* GRAY16 does not use YUV colorimetry/chroma metadata — drop them */
+			/* Input caps carry no output colorimetry fields */
 			gst_structure_remove_field (s2, "colorimetry");
 			gst_structure_remove_field (s2, "chroma-site");
 			gst_structure_remove_field (s2, "range");
@@ -817,7 +798,9 @@ gst_gray16norm_set_property (GObject * object, const guint prop_id,
 		const GValue * value, GParamSpec * pspec)
 {
 	GstGray16Norm *self = GST_GRAY16NORM (object);
+	const gchar *unknown_palette = NULL;
 
+		GST_OBJECT_LOCK (self);
 		switch (prop_id) {
 			case PROP_AUTO_RANGE:
 				self->auto_range = g_value_get_boolean (value);
@@ -843,7 +826,7 @@ gst_gray16norm_set_property (GObject * object, const guint prop_id,
 				} else if (g_ascii_strcasecmp (s, "prism") == 0) {
 					self->palette = GST_GRAY16NORM_PALETTE_PRISM;
 				} else {
-					GST_WARNING_OBJECT (self, "Unknown palette '%s', using turbo", s);
+					unknown_palette = s;
 					self->palette = GST_GRAY16NORM_PALETTE_TURBO;
 				}
 				break; }
@@ -856,14 +839,19 @@ gst_gray16norm_set_property (GObject * object, const guint prop_id,
 				G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
 				break;
 	}
+		GST_OBJECT_UNLOCK (self);
+
+	if (unknown_palette)
+		GST_WARNING_OBJECT (self, "Unknown palette '%s', using turbo", unknown_palette);
 }
 
 static void
 gst_gray16norm_get_property (GObject * object, const guint prop_id,
 		GValue * value, GParamSpec * pspec)
 {
-	const GstGray16Norm *self = GST_GRAY16NORM (object);
+	GstGray16Norm *self = GST_GRAY16NORM (object);
 
+		GST_OBJECT_LOCK (self);
 		switch (prop_id) {
 			case PROP_AUTO_RANGE:
 				g_value_set_boolean (value, self->auto_range);
@@ -892,6 +880,7 @@ gst_gray16norm_get_property (GObject * object, const guint prop_id,
 				G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
 				break;
 	}
+		GST_OBJECT_UNLOCK (self);
 }
 
 /* --- class / instance init --- */
@@ -978,8 +967,9 @@ gst_gray16norm_init (GstGray16Norm * self)
 
 	self->last_min = 0;
 	self->last_max = 65535;
+	self->have_minmax = FALSE;
 	self->minmax_every_n = 1;
-	self->frame_index = 0;
+	self->frames_since_minmax = 0;
 
 	self->cached_frame_lut = NULL;
 	self->lut_valid = FALSE;
@@ -1001,5 +991,3 @@ gst_gray16norm_dispose (GObject *object)
   self->lut_valid = FALSE;
   G_OBJECT_CLASS (gst_gray16norm_parent_class)->dispose (object);
 }
-
-/* plugin registration moved to gstgray16plugin.c */
