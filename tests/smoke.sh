@@ -4,7 +4,7 @@ set -euo pipefail
 # Simple smoke test:
 # 1) build the plugin
 # 2) set GST_PLUGIN_PATH to the repo root
-# 3) run gst-inspect-1.0 (no hard failure on return code)
+# 3) run gst-inspect-1.0 for each element
 
 echo "[smoke] Building plugin..."
 make -s clean && make -s
@@ -16,14 +16,14 @@ if ! command -v gst-inspect-1.0 >/dev/null 2>&1; then
   exit 0
 fi
 
-echo "[smoke] Running: gst-inspect-1.0 gray16norm"
-if ! gst-inspect-1.0 gray16norm >/dev/null 2>&1; then
-  echo "[smoke] NOTE: element 'gray16norm' not discoverable in this environment"
-  echo "[smoke] Hint: ensure GST_PLUGIN_PATH includes the repo root: $PWD"
-  echo "[smoke] Current GST_PLUGIN_PATH: ${GST_PLUGIN_PATH:-<unset>}"
-fi
+failed=0
+for element in gray16norm gray16color gray16window; do
+  echo "[smoke] Running: gst-inspect-1.0 ${element}"
+  if ! gst-inspect-1.0 "${element}" >/dev/null 2>&1; then
+    echo "[smoke] FAIL: element '${element}' not discoverable"
+    echo "[smoke] Current GST_PLUGIN_PATH: ${GST_PLUGIN_PATH:-<unset>}"
+    failed=1
+  fi
+done
 
-echo "[smoke] Running: gst-inspect-1.0 gray16color"
-if ! gst-inspect-1.0 gray16color >/dev/null 2>&1; then
-  echo "[smoke] NOTE: element 'gray16color' not discoverable in this environment"
-fi
+exit "${failed}"
