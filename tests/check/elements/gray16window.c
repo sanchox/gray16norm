@@ -96,6 +96,17 @@ GST_START_TEST (test_rejects_other_input)
 
 GST_END_TEST;
 
+GST_START_TEST (test_caps_query)
+{
+  const gchar *const gray8[] = { "GRAY8" };
+  const gchar *const gray16[] = { "GRAY16_LE" };
+
+  check_pad_caps ("gray16window", "src", NULL, gray8, 1);
+  check_pad_caps ("gray16window", "sink", NULL, gray16, 1);
+}
+
+GST_END_TEST;
+
 static Suite *
 gray16window_suite (void)
 {
@@ -106,6 +117,7 @@ gray16window_suite (void)
   tcase_add_test (tc, test_bit_window);
   tcase_add_test (tc, test_flat_frame);
   tcase_add_test (tc, test_rejects_other_input);
+  tcase_add_test (tc, test_caps_query);
   return s;
 }
 

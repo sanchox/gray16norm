@@ -52,7 +52,8 @@ ALL_LDLIBS   = $(LDLIBS) $(GST_LIBS)
 INSTALL_DIR ?= $(HOME)/.local/lib/gstreamer-1.0
 
 .PHONY: all clean install uninstall debug \
-        check test test-smoke test-functional test-all bench \
+        check coverage test test-smoke test-functional test-lut test-build \
+        test-all bench \
         format check-format lint style \
         generate-luts
 
@@ -87,7 +88,9 @@ uninstall:
 clean:
 	$(RM) -f $(OBJ) $(TARGET) $(LUT_HEADERS) $(CHECK_PROGS) $(BENCH_PROG) \
 		$(BENCH_PROG)-static \
-		$(TESTS_DIR)/check/registry.bin
+		$(TESTS_DIR)/check/registry.bin *.gcda *.gcno \
+		$(TESTS_DIR)/check/*.gcda $(TESTS_DIR)/check/*.gcno \
+		$(TESTS_DIR)/check/elements/*.gcda $(TESTS_DIR)/check/elements/*.gcno
 
 # Quick build with sanitizers
 debug:
@@ -123,6 +126,13 @@ check: $(TARGET) $(CHECK_PROGS)
 	  ./$$t; \
 	done
 
+# Line and branch coverage of "make check" (needs gcovr)
+coverage:
+	$(MAKE) clean
+	$(MAKE) check OPT="-O0 -g" SANITIZERS="--coverage"
+	gcovr --root . --filter 'gst.*\.c' --filter 'gray16kernels\.c' \
+		--txt --print-summary
+
 test: test-smoke
 
 test-smoke:
@@ -131,7 +141,13 @@ test-smoke:
 test-functional:
 	@bash "$(TESTS_DIR)/functional.sh"
 
-test-all: check test-smoke test-functional
+test-lut:
+	@python3 -m unittest discover -s $(TESTS_DIR) -p 'test_*.py'
+
+test-build:
+	@bash "$(TESTS_DIR)/build.sh"
+
+test-all: check test-lut test-build test-smoke test-functional
 
 $(BENCH_PROG): bench/bench_kernels.c gray16kernels.o gray16kernels.h
 	$(CC) $(ALL_CFLAGS) -I. \

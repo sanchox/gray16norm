@@ -396,6 +396,275 @@ GST_START_TEST (test_palette_change_while_playing)
 
 GST_END_TEST;
 
+typedef struct {
+  const gchar *name;
+  gint bpp;
+} ColorFormat;
+
+static const ColorFormat color_formats[] = {
+  {"RGB", 3}, {"BGR", 3}, {"RGBx", 4}, {"BGRx", 4}, {"RGBA", 4}, {"BGRA", 4},
+};
+
+/* Exact color check: pixel p must hold rgb in the layout of "format" */
+static void
+check_color_exact (const guint8 * p, const gchar * format, const uint8_t * rgb)
+{
+  const gboolean bgr = format[0] == 'B';
+  fail_unless (p[0] == rgb[bgr ? 2 : 0] && p[1] == rgb[1]
+      && p[2] == rgb[bgr ? 0 : 2], "%s: got (%u,%u,%u) want (%u,%u,%u)", format,
+      p[0], p[1], p[2], rgb[0], rgb[1], rgb[2]);
+  if (strcmp (format, "RGBA") == 0 || strcmp (format, "BGRA") == 0)
+    fail_unless_equals_int (p[3], 255);
+}
+
+GST_START_TEST (test_caps_query)
+{
+  const gchar *const src_formats[] = { "GRAY8", "RGB", "BGR", "RGBx", "BGRx",
+    "RGBA", "BGRA"
+  };
+  const gchar *const sink_formats[] = { "GRAY16_LE" };
+  const gchar *const rgbx[] = { "RGBx" };
+
+  check_pad_caps ("gray16norm", "src", NULL, src_formats,
+      G_N_ELEMENTS (src_formats));
+  check_pad_caps ("gray16norm", "sink", NULL, sink_formats, 1);
+  check_pad_caps ("gray16norm", "src", "video/x-raw,format=RGBx", rgbx, 1);
+}
+
+GST_END_TEST;
+
+GST_START_TEST (test_input_colorimetry)
+{
+  const gint w = 8, h = 2;
+  guint16 px[8 * 2];
+  GstHarness *hn = gst_harness_new ("gray16norm");
+  GstVideoFrame frame;
+
+  for (gint i = 0; i < w * h; i++)
+    px[i] = (guint16) (i * 4000);
+  gst_harness_set_src_caps_str (hn, "video/x-raw,format=GRAY16_LE,width=8,"
+      "height=2,framerate=30/1,colorimetry=1:4:0:0");
+  gst_harness_set_sink_caps_str (hn, "video/x-raw,format=RGBx");
+  push_and_map (hn, px, w, h, test_stride (w, 0), &frame);
+  unmap_frame (&frame);
+  gst_harness_teardown (hn);
+}
+
+GST_END_TEST;
+
+GST_START_TEST (test_color_full_range_all_formats)
+{
+  GRand *rand = g_rand_new_with_seed (9);
+
+  for (guint f = 0; f < G_N_ELEMENTS (color_formats); f++) {
+    const gint w = 17, h = 2;
+    guint16 *px = random_frame (rand, w, h, 0, 65535);
+    GstHarness *hn = harness_new ("gray16norm auto-range=false palette=jet",
+        w, h, color_formats[f].name);
+    GstVideoFrame frame;
+
+    push_and_map (hn, px, w, h, test_stride (w, f), &frame);
+    for (gint y = 0; y < h; y++)
+      for (gint x = 0; x < w; x++)
+        check_color_exact (frame_px (&frame, x, y, color_formats[f].bpp),
+            color_formats[f].name, gray16_to_rgb_jet[px[y * w + x]]);
+    unmap_frame (&frame);
+    gst_harness_teardown (hn);
+    g_free (px);
+  }
+  g_rand_free (rand);
+}
+
+GST_END_TEST;
+
+GST_START_TEST (test_flat_frame_all_formats)
+{
+  const gint w = 9, h = 2;
+  guint16 px[9 * 2];
+
+  for (gint i = 0; i < w * h; i++)
+    px[i] = 777;
+  for (guint f = 0; f < G_N_ELEMENTS (color_formats); f++) {
+    GstHarness *hn = harness_new ("gray16norm palette=magma", w, h,
+        color_formats[f].name);
+    GstVideoFrame frame;
+
+    push_and_map (hn, px, w, h, test_stride (w, f), &frame);
+    for (gint y = 0; y < h; y++)
+      for (gint x = 0; x < w; x++)
+        check_color_exact (frame_px (&frame, x, y, color_formats[f].bpp),
+            color_formats[f].name, gray16_to_rgb_magma[0]);
+    unmap_frame (&frame);
+    gst_harness_teardown (hn);
+  }
+}
+
+GST_END_TEST;
+
+/* The packed 32-bit LUT is reused for the same range and built again for
+ * a new range. */
+GST_START_TEST (test_color_lut_cache)
+{
+  GRand *rand = g_rand_new_with_seed (10);
+  const gint w = 16, h = 2;
+  guint16 *a = random_frame (rand, w, h, 2000, 30000);
+  guint16 *b = random_frame (rand, w, h, 5000, 9000);
+  const guint16 *frames[] = { a, a, b, a };
+  const guint16 lo[] = { 2000, 2000, 5000, 2000 };
+  const guint16 hi[] = { 30000, 30000, 9000, 30000 };
+  GstHarness *hn = harness_new ("gray16norm palette=viridis", w, h, "RGBx");
+
+  for (guint i = 0; i < G_N_ELEMENTS (frames); i++) {
+    GstVideoFrame frame;
+    push_and_map (hn, frames[i], w, h, test_stride (w, i), &frame);
+    for (gint y = 0; y < h; y++)
+      for (gint x = 0; x < w; x++)
+        check_color_px (frame_px (&frame, x, y, 4), "RGBx",
+            gray16_to_rgb_viridis, frames[i][y * w + x], lo[i], hi[i]);
+    unmap_frame (&frame);
+  }
+  gst_harness_teardown (hn);
+  g_free (a);
+  g_free (b);
+  g_rand_free (rand);
+}
+
+GST_END_TEST;
+
+/* With a reused range, values outside it go to the first and last
+ * palette entries. */
+GST_START_TEST (test_minmax_every_n_color_clamp)
+{
+  const gchar *formats[] = { "RGBx", "RGB" };
+  const gint bpp[] = { 4, 3 };
+  GRand *rand = g_rand_new_with_seed (11);
+
+  for (guint f = 0; f < G_N_ELEMENTS (formats); f++) {
+    const gint w = 17, h = 3;
+    guint16 *a = random_frame (rand, w, h, 10000, 20000);
+    guint16 *b = random_frame (rand, w, h, 5000, 25000);
+    GstHarness *hn = harness_new ("gray16norm minmax-every-n=2", w, h,
+        formats[f]);
+    GstVideoFrame frame;
+
+    push_and_map (hn, a, w, h, test_stride (w, 0), &frame);
+    unmap_frame (&frame);
+    push_and_map (hn, b, w, h, test_stride (w, 1), &frame);
+    for (gint y = 0; y < h; y++)
+      for (gint x = 0; x < w; x++)
+        check_color_px (frame_px (&frame, x, y, bpp[f]), formats[f],
+            gray16_to_rgb, b[y * w + x], 10000, 20000);
+    unmap_frame (&frame);
+    gst_harness_teardown (hn);
+    g_free (a);
+    g_free (b);
+  }
+  g_rand_free (rand);
+}
+
+GST_END_TEST;
+
+GST_START_TEST (test_palette_names)
+{
+  const gchar *names[] = { "turbo", "viridis", "magma", "jet", "prism" };
+  GstElement *e = gst_element_factory_make ("gray16norm", NULL);
+
+  for (guint i = 0; i < G_N_ELEMENTS (names); i++) {
+    gchar *upper = g_ascii_strup (names[i], -1);
+    gchar *got;
+    g_object_set (e, "palette", upper, NULL);
+    g_object_get (e, "palette", &got, NULL);
+    fail_unless_equals_string (got, names[i]);
+    g_free (got);
+    g_free (upper);
+  }
+  gst_object_unref (e);
+}
+
+GST_END_TEST;
+
+GST_START_TEST (test_propose_allocation_video_meta)
+{
+  guint16 px[8 * 2] = { 0 };
+  GstHarness *hn = harness_new ("gray16norm", 8, 2, "GRAY8");
+  GstVideoFrame frame;
+  GstCaps *caps;
+  GstQuery *query;
+
+  push_and_map (hn, px, 8, 2, 16, &frame);
+  unmap_frame (&frame);
+  caps = gst_pad_get_current_caps (hn->srcpad);
+  query = gst_query_new_allocation (caps, TRUE);
+  fail_unless (gst_pad_peer_query (hn->srcpad, query));
+  fail_unless (gst_query_find_allocation_meta (query, GST_VIDEO_META_API_TYPE,
+          NULL));
+  gst_query_unref (query);
+  gst_caps_unref (caps);
+  gst_harness_teardown (hn);
+}
+
+GST_END_TEST;
+
+/* Property changes from other threads while frames flow. Every output
+ * frame must come from one of the configurations. */
+GST_START_TEST (test_stress_property_changes)
+{
+  const gint w = 64, h = 16;
+  GRand *rand = g_rand_new_with_seed (12);
+  guint16 *px = random_frame (rand, w, h, 0, 65535);
+  GstHarness *hn = gst_harness_new ("gray16norm");
+  GValue pal_a = G_VALUE_INIT, pal_b = G_VALUE_INIT;
+  GValue auto_on = G_VALUE_INIT, auto_off = G_VALUE_INIT;
+  GstHarnessThread *threads[4];
+
+  gst_harness_set_src_caps (hn, gst_caps_new_simple ("video/x-raw",
+          "format", G_TYPE_STRING, "GRAY16_LE", "width", G_TYPE_INT, w,
+          "height", G_TYPE_INT, h, "framerate", GST_TYPE_FRACTION, 30, 1, NULL));
+  gst_harness_set_sink_caps_str (hn, "video/x-raw,format=BGRA");
+  g_value_init (&pal_a, G_TYPE_STRING);
+  g_value_set_string (&pal_a, "turbo");
+  g_value_init (&pal_b, G_TYPE_STRING);
+  g_value_set_string (&pal_b, "prism");
+  g_value_init (&auto_on, G_TYPE_BOOLEAN);
+  g_value_set_boolean (&auto_on, TRUE);
+  g_value_init (&auto_off, G_TYPE_BOOLEAN);
+  g_value_set_boolean (&auto_off, FALSE);
+  threads[0] = gst_harness_stress_property_start_full (hn, "palette",
+      &pal_a, 0);
+  threads[1] = gst_harness_stress_property_start_full (hn, "palette",
+      &pal_b, 0);
+  threads[2] = gst_harness_stress_property_start_full (hn,
+      "auto-range", &auto_on, 0);
+  threads[3] = gst_harness_stress_property_start_full (hn,
+      "auto-range", &auto_off, 0);
+
+  for (gint i = 0; i < 200; i++) {
+    GstVideoFrame frame;
+    push_and_map (hn, px, w, h, test_stride (w, i), &frame);
+    const guint8 *p0 = frame_px (&frame, 0, 0, 4);
+    Palette pal = (p0[2] == gray16_to_rgb_prism[px[0]][0]
+        && p0[1] == gray16_to_rgb_prism[px[0]][1]
+        && p0[0] == gray16_to_rgb_prism[px[0]][2]) ? gray16_to_rgb_prism :
+        gray16_to_rgb;
+    for (gint y = 0; y < h; y++)
+      for (gint x = 0; x < w; x++)
+        check_color_px (frame_px (&frame, x, y, 4), "BGRA", pal,
+            px[y * w + x], 0, 65535);
+    unmap_frame (&frame);
+  }
+  for (guint t = 0; t < G_N_ELEMENTS (threads); t++)
+    gst_harness_stress_thread_stop (threads[t]);
+  g_value_unset (&pal_a);
+  g_value_unset (&pal_b);
+  g_value_unset (&auto_on);
+  g_value_unset (&auto_off);
+  gst_harness_teardown (hn);
+  g_free (px);
+  g_rand_free (rand);
+}
+
+GST_END_TEST;
+
 static Suite *
 gray16norm_suite (void)
 {
@@ -416,6 +685,15 @@ gray16norm_suite (void)
   tcase_add_test (tc, test_minmax_every_n);
   tcase_add_test (tc, test_minmax_scan_after_caps_change);
   tcase_add_test (tc, test_palette_change_while_playing);
+  tcase_add_test (tc, test_caps_query);
+  tcase_add_test (tc, test_input_colorimetry);
+  tcase_add_test (tc, test_color_full_range_all_formats);
+  tcase_add_test (tc, test_flat_frame_all_formats);
+  tcase_add_test (tc, test_color_lut_cache);
+  tcase_add_test (tc, test_minmax_every_n_color_clamp);
+  tcase_add_test (tc, test_palette_names);
+  tcase_add_test (tc, test_propose_allocation_video_meta);
+  tcase_add_test (tc, test_stress_property_changes);
   return s;
 }
 
