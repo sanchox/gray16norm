@@ -192,6 +192,8 @@ The workflow `.github/workflows/bench.yml` runs the benchmarks on x86-64 and arm
 
 Element times also depend on the placement of code and data in memory. On some machines, two builds that run the same number of instructions differ by up to 30%. To compare kernel versions, use the kernel benchmark.
 
+`bench/layout.sh REF...` measures how much code placement alone changes the element times. For each git ref it links the same objects with a pad of 0 to 112 bytes before them (environment variable `PADS`), so only the code address changes. A difference between refs that is smaller than the spread over pads is not evidence of a code change. The workflow `.github/workflows/layout.yml` runs it on x86-64 and arm64.
+
 ## SIMD backends and performance
 
 The pixel kernels are in `gray16kernels.c`. Each kernel has a C version and an accelerated version. Both give the same bytes.
