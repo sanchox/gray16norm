@@ -1,6 +1,6 @@
-### GstGray16Norm — GStreamer 1.0 plugin for 16‑bit grayscale normalization and coloring
+### GstGray16Norm: GStreamer 1.0 plugin for 16-bit grayscale normalization and coloring
 
-This repository provides a GStreamer plugin with elements to normalize 16‑bit grayscale video to GRAY8 and to map 16‑bit grayscale to RGB using palette LUTs.
+This repository provides a GStreamer plugin with elements to normalize 16-bit grayscale video to GRAY8 and to map 16-bit grayscale to RGB using palette LUTs.
 
 ## Quick start
 
@@ -21,11 +21,11 @@ gst-launch-1.0 -v videotestsrc ! videoconvert ! \
   black-level=1000 white-level=20000 ! videoconvert ! autovideosink
 ```
 
-Play from a raw 16‑bit file:
+Play from a raw 16-bit file:
 
 ```bash
 gst-launch-1.0 -v filesrc location=your_input.raw ! \
-  videoparse width=<W> height=<H> format=gray16-le framerate=30/1 ! \
+  rawvideoparse width=<W> height=<H> format=gray16-le framerate=30/1 ! \
   gray16norm ! videoconvert ! autovideosink
 ```
 
@@ -36,15 +36,17 @@ gst-launch-1.0 -v filesrc location=your_input.raw ! \
 - Sink caps: `video/x-raw,format=GRAY16_LE`
 - Src caps:
   - `video/x-raw,format=GRAY8`
-  - `video/x-raw,format={ RGBx, BGRx, RGBA, BGRA, RGB16, BGR16, RGB15 }`
+  - `video/x-raw,format={ RGB, BGR, RGBx, BGRx, RGBA, BGRA }` (alpha is always 255)
 
 Key properties:
-- `auto-range` (bool, default: true) — per‑frame min/max auto scaling.
-- `black-level`/`white-level` (uint) — manual scaling window when `auto-range=false`.
-- `palette` (string, default: `turbo`) — one of: `turbo`, `viridis`, `magma`, `jet`, `prism` (applies to RGB output modes).
-- `alpha` (uint, 0..255, default: 255) — used for `RGBA/BGRA`.
+- `auto-range` (bool, default: true): per-frame min/max auto scaling.
+- `black-level`/`white-level` (uint): manual scaling window when `auto-range=false`.
+- `minmax-every-n` (uint, default: 1): with `auto-range=true`, scan min/max every Nth frame and reuse the last values in between. The first frame after caps negotiation is always scanned.
+- `palette` (string, default: `turbo`): one of `turbo`, `viridis`, `magma`, `jet`, `prism` (applies to RGB output modes).
 
-Colorized output example (per‑frame auto range, RGBx):
+If the range is empty (flat frame, or `white-level <= black-level`), every pixel maps to the lowest level: 0 for GRAY8, the first palette color for RGB output.
+
+Colorized output example (per-frame auto range, RGBx):
 
 ```bash
 gst-launch-1.0 -v videotestsrc ! videoconvert ! \
@@ -60,16 +62,16 @@ gst-launch-1.0 -v videotestsrc ! videoconvert ! \
   video/x-raw,format=BGR ! fakesink sync=false
 ```
 
-### gray16color (direct Gray16 → RGB via LUT, without normalization)
+### gray16color (direct Gray16 -> RGB via LUT, without normalization)
 
-Direct table mapping `dst = LUT[src16]` using a 65,536‑entry palette LUT, packed into the selected output format.
+Direct table mapping `dst = LUT[src16]` using a 65,536-entry palette LUT, packed into the selected output format.
 
 - Sink caps: `video/x-raw,format=GRAY16_LE`
 - Src caps: `video/x-raw,format={ RGBx, BGRx, RGBA, BGRA, RGB16, BGR16, RGB15 }`
 
 Properties:
-- `palette` (string, default: `turbo`) — `turbo`, `viridis`, `magma`, `jet`, `prism`.
-- `alpha` (uint, 0..255, default: 255) — for `RGBA/BGRA`.
+- `palette` (string, default: `turbo`): `turbo`, `viridis`, `magma`, `jet`, `prism`.
+- `alpha` (uint, 0..255, default: 255): for `RGBA/BGRA`.
 
 Examples:
 - RGBx (fast path on many platforms):
@@ -85,11 +87,11 @@ gst-launch-1.0 -v videotestsrc num-buffers=30 ! videoconvert ! \
   video/x-raw,format=BGR16 ! fakesink sync=false
 ```
 
-Note on H.264/H.265 encoders: many HW encoders expect YUV (`NV12/NV21/I420`). Use `gray16color` → `videoconvert` to convert RGBx/BGRx to the required YUV format.
+Note on H.264/H.265 encoders: many HW encoders expect YUV (`NV12/NV21/I420`). Use `gray16color` -> `videoconvert` to convert RGBx/BGRx to the required YUV format.
 
-### gray16window (bit‑window to GRAY8)
+### gray16window (bit-window to GRAY8)
 
-`gray16window` extracts an 8‑bit window from 16‑bit grayscale by detecting the most significant changing bit across the frame and right‑shifting all pixels so that up to 8 informative bits remain. Useful when the signal occupies a narrow bit range and you want a quick GRAY8 view without choosing manual levels.
+`gray16window` extracts an 8-bit window from 16-bit grayscale by detecting the most significant changing bit across the frame and right-shifting all pixels so that up to 8 informative bits remain. Useful when the signal occupies a narrow bit range and you want a quick GRAY8 view without choosing manual levels.
 
 - Sink caps: `video/x-raw,format=GRAY16_LE`
 - Src caps: `video/x-raw,format=GRAY8`
@@ -102,7 +104,7 @@ gst-launch-1.0 -v videotestsrc num-buffers=30 ! videoconvert ! \
   videoconvert ! autovideosink
 ```
 
-Enable element‑specific logs if needed:
+Enable element-specific logs if needed:
 
 ```bash
 GST_DEBUG=gray16window:4 gst-inspect-1.0 gray16window
@@ -113,11 +115,11 @@ GST_DEBUG=gray16window:4 gst-inspect-1.0 gray16window
 LUT headers (65,536 RGB triplets per palette) are generated automatically at build time. This ensures all palettes are available for RGB output.
 
 Generated files and symbols:
-- `gray16_to_rgb_lut.h` → `gray16_to_rgb` (Turbo)
-- `gray16_to_rgb_lut_viridis.h` → `gray16_to_rgb_viridis` (Viridis)
-- `gray16_to_rgb_lut_magma.h` → `gray16_to_rgb_magma` (Magma)
-- `gray16_to_rgb_lut_jet.h` → `gray16_to_rgb_jet` (Jet)
-- `gray16_to_rgb_lut_prism.h` → `gray16_to_rgb_prism` (Prism; high‑contrast bands)
+- `gray16_to_rgb_lut.h` -> `gray16_to_rgb` (Turbo)
+- `gray16_to_rgb_lut_viridis.h` -> `gray16_to_rgb_viridis` (Viridis)
+- `gray16_to_rgb_lut_magma.h` -> `gray16_to_rgb_magma` (Magma)
+- `gray16_to_rgb_lut_jet.h` -> `gray16_to_rgb_jet` (Jet)
+- `gray16_to_rgb_lut_prism.h` -> `gray16_to_rgb_prism` (Prism; high-contrast bands)
 
 Manual regeneration (optional):
 
@@ -130,12 +132,14 @@ python3 lut_gen.py --palette prism
 ```
 
 Notes:
-- The build requires Python 3, NumPy, and Matplotlib. Install system‑wide or in a venv (e.g., `pip install numpy matplotlib`).
+- The build requires Python 3, NumPy, and Matplotlib. Install system-wide or in a venv (e.g., `pip install numpy matplotlib`).
 - Set `GST_DEBUG=gray16norm:4` to see transform logs.
 
 ## Build and install
 
-Dependencies: GStreamer 1.0 and gstreamer‑video 1.0 development packages.
+Dependencies: GNU make 4.3 or newer, GStreamer 1.0 core and gst-plugins-base development packages (`gstreamer-1.0`, `gstreamer-video-1.0`, `gstreamer-allocators-1.0`), Python 3 with NumPy and Matplotlib.
+
+`CFLAGS`, `LDFLAGS` and `LDLIBS` from the environment or the command line are added to the required flags.
 
 ```bash
 make                  # builds libgstgray16norm.so in the repo root
@@ -155,27 +159,27 @@ export GST_PLUGIN_PATH="$HOME/.local/lib/gstreamer-1.0${GST_PLUGIN_PATH:+:$GST_P
 
 ## Tests
 
-Lightweight shell tests live under `tests/` and avoid system‑wide install by exporting `GST_PLUGIN_PATH` to the repository root.
+Lightweight shell tests live under `tests/` and avoid system-wide install by exporting `GST_PLUGIN_PATH` to the repository root.
 
-- `make test` / `make test-smoke` — build and run `gst-inspect-1.0 gray16norm`
-- `make test-functional` — short `gst-launch-1.0` pipelines (best‑effort; may SKIP if caps negotiation for `GRAY16_LE` is unavailable)
-- `make test-all` — run both
+- `make test` / `make test-smoke`: build and run `gst-inspect-1.0` for each element; fail if an element is missing
+- `make test-functional`: short `gst-launch-1.0` pipelines; fail if a pipeline fails
+- `make test-all`: run both
 
 ## SIMD backends and performance
 
 Two portable acceleration paths are used:
-- GNU Vector Extensions (GCC/Clang `vector_size` types) — default on x86 and non‑NEON targets.
+- GNU Vector Extensions (GCC/Clang `vector_size` types): default on x86 and non-NEON targets.
 - ARM NEON (aarch64/ARMv8).
 
 Implementation notes:
-- Two‑pass, allocation‑free algorithm in auto mode (min/max then normalize).
-- Manual mode full‑range [0, 65535] uses a fast path `v >> 8`.
-- Fixed‑point scaling on hot paths: scalar Q32.32; NEON path uses Q8 scaling with rounding (within ±1 LSB; saturates to [0..255]).
+- Two-pass, allocation-free algorithm in auto mode (min/max then normalize).
+- Manual mode full-range [0, 65535] uses a fast path `v >> 8`.
+- Fixed-point scaling on hot paths: scalar Q32.32; NEON path uses Q16 scaling with rounding (within +/-1 LSB of the exact value; saturates to [0..255]).
 
 ## NEON build notes
 
 - aarch64: NEON is enabled by default; no extra flags required.
-- armv7 (32‑bit): enable NEON if available, for example:
+- armv7 (32-bit): enable NEON if available, for example:
 
 ```bash
 make CFLAGS+=" -mfpu=neon -mfloat-abi=hard "
@@ -185,27 +189,29 @@ If NEON is unavailable, the plugin falls back to scalar paths automatically.
 
 ## Environment variables
 
-- `GST_PLUGIN_PATH` — include the build dir or install dir so GStreamer finds the plugin.
-- `GST_DEBUG` — set to `gray16norm:LEVEL` (e.g., `gray16norm:4`) for plugin logs.
+- `GST_PLUGIN_PATH`: include the build dir or install dir so GStreamer finds the plugin.
+- `GST_DEBUG`: set to `gray16norm:LEVEL` (e.g., `gray16norm:4`) for plugin logs.
 - Optional: `GST_DEBUG_FILE=debug.log` to save logs to a file.
 
 ## Project structure
 
 ```
 .
-├── Makefile              # build/install targets
-├── README.md             # this document
-├── gstgray16norm.c       # GRAY8 and RGB output implementation
-├── gstgray16window.c     # GRAY16 → GRAY8 bit‑window extractor
-├── gstgray16color.c      # direct GRAY16 → RGB via LUT
-└── tests/                # shell tests
-    ├── smoke.sh
-    └── functional.sh
+|-- Makefile              # build/install targets
+|-- README.md             # this document
+|-- gstgray16plugin.c     # plugin registration
+|-- gstgray16norm.c       # GRAY8 and RGB output implementation
+|-- gstgray16window.c     # GRAY16 -> GRAY8 bit-window extractor
+|-- gstgray16color.c      # direct GRAY16 -> RGB via LUT
+|-- lut_gen.py            # palette LUT header generator
+`-- tests/                # shell tests
+    |-- smoke.sh
+    `-- functional.sh
 ```
 
 ## Code style and linters
 
-We follow common GStreamer C conventions. Formatting is approximated via clang‑format (GNU‑like profile, 2‑space indentation).
+We follow common GStreamer C conventions. Formatting is approximated via clang-format (GNU-like profile, 2-space indentation).
 
 - Formatting:
   - `.clang-format`, `.editorconfig`
@@ -215,7 +221,7 @@ We follow common GStreamer C conventions. Formatting is approximated via clang�
   - `make lint`
 - Combined: `make style`
 
-English‑only requirement: All documentation, comments, and commit messages must be in English.
+English-only requirement: All documentation, comments, and commit messages must be in English.
 
 ## License
 
@@ -223,7 +229,7 @@ SPDX: LGPL-2.1-or-later. See source headers, `GST_PLUGIN_DEFINE`, and the `LICEN
 
 ## Troubleshooting
 
-- If the plugin isn’t discovered, dump the registry/search path:
+- If the plugin isn't discovered, dump the registry/search path:
 
 ```bash
 GST_DEBUG=GST_REGISTRY:6 gst-inspect-1.0 gray16norm |& sed -n '1,120p'
