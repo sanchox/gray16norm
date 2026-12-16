@@ -52,7 +52,7 @@ ALL_LDLIBS   = $(LDLIBS) $(GST_LIBS)
 INSTALL_DIR ?= $(HOME)/.local/lib/gstreamer-1.0
 
 .PHONY: all clean install uninstall debug \
-        check coverage test test-smoke test-functional test-lut test-build \
+        check coverage test test-smoke test-functional test-python test-build \
         test-all bench perf-check \
         format check-format lint style \
         generate-luts
@@ -107,7 +107,9 @@ BENCH_PROG   := bench/bench_kernels
 CHECK_PROGS  := $(TESTS_DIR)/check/kernels \
                 $(TESTS_DIR)/check/elements/gray16norm \
                 $(TESTS_DIR)/check/elements/gray16color \
-                $(TESTS_DIR)/check/elements/gray16window
+                $(TESTS_DIR)/check/elements/gray16window \
+                $(TESTS_DIR)/check/elements/caps \
+                $(TESTS_DIR)/check/elements/vectors
 
 $(TESTS_DIR)/check/kernels: $(TESTS_DIR)/check/kernels.c gray16kernels.o
 	$(CC) $(ALL_CFLAGS) $(CHECK_CFLAGS) -I. -o $@ $< gray16kernels.o \
@@ -141,13 +143,13 @@ test-smoke:
 test-functional:
 	@bash "$(TESTS_DIR)/functional.sh"
 
-test-lut:
+test-python:
 	@python3 -m unittest discover -s $(TESTS_DIR) -p 'test_*.py'
 
 test-build:
 	@bash "$(TESTS_DIR)/build.sh"
 
-test-all: check test-lut test-build test-smoke test-functional
+test-all: check test-python test-build test-smoke test-functional
 
 $(BENCH_PROG): bench/bench_kernels.c gray16kernels.o gray16kernels.h
 	$(CC) $(ALL_CFLAGS) -I. \

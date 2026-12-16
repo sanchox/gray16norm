@@ -166,7 +166,9 @@ All tests use the plugin in the repository root (no install).
   - Element tests: the output of each element must match values from exact arithmetic, for all output formats, odd widths, row strides, property changes during playback, empty ranges and caps changes. Stress tests change properties from other threads while frames flow (`gst_harness_stress_property_start_full`).
 - `make test-smoke`: run `gst-inspect-1.0` for each element; fail if an element is missing.
 - `make test-functional`: short `gst-launch-1.0` pipelines; fail if a pipeline fails.
-- `make test-lut`: unit tests of `lut_gen.py` (`tests/test_lut_gen.py`): every palette, `--all`, aliases and errors.
+- Caps tests (`tests/check/elements/caps.c`): accept-caps queries on both pads, the caps transform in both directions (formats, kept and removed fields, ANY, EMPTY, filters, several structures), and `set_caps` with caps that the pads reject.
+- Test vectors (`tests/check/elements/vectors.c`): every case of `tests/vectors/vectors.txt` must give the expected MD5 for each output frame. See "Test vectors" below.
+- `make test-python`: unit tests of `lut_gen.py` (every palette, `--all`, aliases and errors) and a check that the committed test vectors match the reference model.
 - `make test-build`: build system checks (`tests/build.sh`): `make -j8` runs the LUT generator once, `CFLAGS` from the environment and the command line are added to the required flags, `make debug` uses sanitizers.
 - `make test-all`: all of the above.
 - `make coverage`: line and branch coverage of `make check` (needs `gcovr`).
@@ -182,6 +184,18 @@ ASAN_OPTIONS=detect_leaks=0 make check OPT="-O1 -g" \
 ```
 
 The workflow `.github/workflows/ci.yml` runs the tests on x86-64 and arm64 (GitHub-hosted runners), with SIMD on and off, and with sanitizers, compares the instruction counts with the previous commit (or the pull request base), and reports the coverage.
+
+## Test vectors
+
+`tests/vectors/` holds input frames (`*.gray16`, raw GRAY16_LE, frames one after the other) and `vectors.txt`, the expected output for each case. As with codec conformance streams, the expected value is the MD5 of each output frame, over the visible bytes of each row (no row padding). A numpy reference model of each element computes the expected values (`tests/vectors/make_vectors.py`); it does not use the C code. All builds (x86-64, aarch64, NEON, `SIMD=0`) must give the same bytes.
+
+Vectors: all 65536 input values, a ramp with an odd width, 12-bit sensor noise, a 160x120 14-bit thermal-like frame, a narrow bit band, a flat frame, edge values, a checkerboard, and a four-frame sequence for `minmax-every-n`. Cases: 20 element configurations for each vector, 180 in total.
+
+To add a vector or a case, edit `make_vectors.py`, then run:
+
+```bash
+python3 tests/vectors/make_vectors.py
+```
 
 ## Benchmarks
 
@@ -254,7 +268,8 @@ If NEON is unavailable, the plugin falls back to scalar paths automatically.
 |-- gray16kernels.[ch]    # pixel kernels: C and SIMD versions
 |-- lut_gen.py            # palette LUT header generator
 |-- tests/
-|   |-- check/            # GstCheck kernel and element tests
+|   |-- check/            # GstCheck kernel, element, caps and vector tests
+|   |-- vectors/          # test vectors and their reference model
 |   |-- smoke.sh
 |   `-- functional.sh
 `-- bench/                # kernel and element benchmarks

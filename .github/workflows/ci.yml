@@ -60,9 +60,9 @@ jobs:
         if: ${{ !matrix.sanitize }}
         run: make test-smoke test-functional
 
-      - name: LUT generator and build system tests
+      - name: Python and build system tests
         if: ${{ !matrix.sanitize && matrix.simd == 1 }}
-        run: make test-lut test-build
+        run: make test-python test-build
 
   instructions:
     name: instruction count (${{ matrix.runner }})
