@@ -13,6 +13,3 @@ gray16_to_rgb_lut*.h
 *.dSYM/
 *.swp
 .DS_Store
-
-# GStreamer registry cache (user-specific; listed for reference, not in repo)
-# ~/.cache/gstreamer-1.0/registry.*
