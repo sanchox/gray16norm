@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 # Build plugin variants and measure the time per frame of each element.
-# Environment: OUT (output dir), RUNS (rounds), FRAMES (frames per run).
+# Environment: OUT (output dir), RUNS (rounds), FRAMES (frames per run),
+# VARIANTS and CONFIGS (comma-separated names, default all),
+# MAKE_OPT (OPT value for the variant builds).
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=${OUT:-$root/bench/out}
 runs=${RUNS:-7}
 frames=${FRAMES:-300}
+only_variants=${VARIANTS:-}
+only_configs=${CONFIGS:-}
+make_opt=${MAKE_OPT:-}
 srcs=(gstgray16norm.c gstgray16window.c gstgray16color.c gstgray16plugin.c lut_gen.py Makefile)
 
 # name:git-ref:patch
@@ -36,6 +41,9 @@ make -C "$root" -s
 names=()
 for v in "${variants[@]}"; do
   IFS=: read -r name ref patchfile <<<"$v"
+  if [ -n "$only_variants" ] && [[ ",$only_variants," != *",$name,"* ]]; then
+    continue
+  fi
   dir="$out/$name"
   rm -rf "${dir:?}"
   mkdir -p "$dir"
@@ -45,7 +53,7 @@ for v in "${variants[@]}"; do
   fi
   cp "$root"/gray16_to_rgb_lut*.h "$dir/"
   touch "$dir"/gray16_to_rgb_lut*.h
-  make -C "$dir" -s
+  make -C "$dir" -s ${make_opt:+OPT="$make_opt"}
   names+=("$name")
 done
 
@@ -64,6 +72,9 @@ for r in $(seq 1 "$runs"); do
   for c in "${configs[@]}"; do
     cname=${c%%|*}
     desc=${c#*|}
+    if [ -n "$only_configs" ] && [[ ",$only_configs," != *",$cname,"* ]]; then
+      continue
+    fi
     for name in $(printf '%s\n' "${names[@]}" | shuf); do
       t=$(GST_REGISTRY_1_0="$out/reg-$name.bin" \
         GST_PLUGIN_PATH_1_0="$out/$name" \
