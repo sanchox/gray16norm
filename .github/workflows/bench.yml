@@ -1,0 +1,76 @@
+name: Benchmark
+
+on:
+  push:
+    paths:
+      - "gray16kernels.c"
+      - "gray16kernels.h"
+      - "gstgray16*.c"
+      - "Makefile"
+      - "bench/**"
+      - ".github/workflows/bench.yml"
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: "Git ref to compare with (empty: no comparison)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: bench (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04-arm, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-tools gstreamer1.0-plugins-base \
+            python3-numpy python3-matplotlib
+
+      - name: Show CPU
+        run: lscpu
+
+      - name: Run benchmarks
+        env:
+          BASE_REF: ${{ github.event_name == 'push' && github.event.before || inputs.base_ref }}
+        run: |
+          if [ -n "$BASE_REF" ] && ! git cat-file -e "$BASE_REF^{commit}" 2>/dev/null; then
+            BASE_REF=""
+          fi
+          BASE_REF="$BASE_REF" bash bench/run.sh
+
+      - name: Write job summary
+        if: always()
+        run: |
+          {
+            echo "## $(lscpu | sed -n 's/^Model name: *//p' | head -1)"
+            echo '### Kernels'
+            cat bench/out/kernels.txt || true
+            echo '### Elements'
+            cat bench/out/elements.txt || true
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: bench-${{ matrix.runner }}
+          path: |
+            bench/out/kernels.txt
+            bench/out/kernels.csv
+            bench/out/elements.txt
+            bench/out/elements.csv
