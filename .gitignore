@@ -9,6 +9,12 @@
 
 gray16_to_rgb_lut*.h
 bench/out*/
+bench/bench_kernels
+tests/check/kernels
+tests/check/elements/gray16norm
+tests/check/elements/gray16color
+tests/check/elements/gray16window
+tests/check/registry.bin
 
 # Debug/IDE
 *.dSYM/
