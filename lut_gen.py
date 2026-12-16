@@ -2,6 +2,15 @@ import argparse
 import numpy as np
 import matplotlib.pyplot as plt
 
+# palette name -> (header file, C symbol)
+PALETTES = {
+    "turbo": ("gray16_to_rgb_lut.h", "gray16_to_rgb"),
+    "viridis": ("gray16_to_rgb_lut_viridis.h", "gray16_to_rgb_viridis"),
+    "magma": ("gray16_to_rgb_lut_magma.h", "gray16_to_rgb_magma"),
+    "jet": ("gray16_to_rgb_lut_jet.h", "gray16_to_rgb_jet"),
+    "prism": ("gray16_to_rgb_lut_prism.h", "gray16_to_rgb_prism"),
+}
+
 
 def generate_one(colormap: str, filename: str, symbol: str) -> None:
     N = 65536
@@ -29,27 +38,17 @@ def main():
     args = parser.parse_args()
 
     if args.all:
-        generate_one("turbo", "gray16_to_rgb_lut.h", "gray16_to_rgb")
-        generate_one("viridis", "gray16_to_rgb_lut_viridis.h", "gray16_to_rgb_viridis")
-        generate_one("magma", "gray16_to_rgb_lut_magma.h", "gray16_to_rgb_magma")
-        generate_one("jet", "gray16_to_rgb_lut_jet.h", "gray16_to_rgb_jet")
-        generate_one("prism", "gray16_to_rgb_lut_prism.h", "gray16_to_rgb_prism")
+        for name, (filename, symbol) in PALETTES.items():
+            generate_one(name, filename, symbol)
         return
 
     pal = (args.palette or "turbo").lower()
     if pal == "virdis":
         pal = "viridis"
 
-    if pal == "turbo":
-        generate_one("turbo", "gray16_to_rgb_lut.h", "gray16_to_rgb")
-    elif pal == "viridis":
-        generate_one("viridis", "gray16_to_rgb_lut_viridis.h", "gray16_to_rgb_viridis")
-    elif pal == "magma":
-        generate_one("magma", "gray16_to_rgb_lut_magma.h", "gray16_to_rgb_magma")
-    elif pal == "jet":
-        generate_one("jet", "gray16_to_rgb_lut_jet.h", "gray16_to_rgb_jet")
-    else:
+    if pal not in PALETTES:
         raise SystemExit(f"Unknown palette: {args.palette}")
+    generate_one(pal, *PALETTES[pal])
 
 
 if __name__ == "__main__":

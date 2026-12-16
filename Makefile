@@ -25,21 +25,22 @@ OPT         ?= -O2
 SANITIZERS  ?=
 
 GST_CFLAGS  ?= $(shell $(PKG_CONFIG) --cflags $(GST_DEPS))
+GST_LIBS    ?= $(shell $(PKG_CONFIG) --libs $(GST_DEPS))
 
-# Base CFLAGS can be overridden by environments, but we always append
-# pkg-config derived includes to avoid losing required headers.
-CFLAGS      ?= $(CSTD) $(WARN) $(OPT) -fPIC
-CFLAGS      += $(GST_CFLAGS)
-CFLAGS      += $(SANITIZERS)
-LDFLAGS     ?=
-LDLIBS      ?= $(shell $(PKG_CONFIG) --libs $(GST_DEPS)) $(SANITIZERS)
-
-# Optional ARM tuning (safe defaults; can be overridden by environment)
+# Optional ARM tuning (can be overridden by environment)
 ARCH        ?= $(shell uname -m)
 ifeq ($(ARCH),aarch64)
-# On aarch64 (ARMv8-A) NEON is baseline; enable reasonable tuning
-CFLAGS      += -march=armv8-a+simd -mtune=cortex-a53
+# On aarch64 (ARMv8-A) NEON is baseline
+ARCH_CFLAGS ?= -march=armv8-a+simd -mtune=cortex-a53
 endif
+
+# User CFLAGS, LDFLAGS and LDLIBS (environment or command line) are added
+# to the required flags.
+CFLAGS      ?=
+LDFLAGS     ?=
+LDLIBS      ?=
+ALL_CFLAGS   = $(CSTD) $(WARN) $(OPT) -fPIC $(ARCH_CFLAGS) $(CFLAGS) $(GST_CFLAGS) $(SANITIZERS)
+ALL_LDLIBS   = $(LDLIBS) $(GST_LIBS)
 
 # Install path (typical user-local)
 INSTALL_DIR ?= $(HOME)/.local/lib/gstreamer-1.0
@@ -52,17 +53,18 @@ INSTALL_DIR ?= $(HOME)/.local/lib/gstreamer-1.0
 all: $(TARGET)
 
 $(TARGET): $(OBJ)
-	$(CC) -shared $(LDFLAGS) -o $@ $^ $(LDLIBS)
+	$(CC) -shared $(SANITIZERS) $(LDFLAGS) -o $@ $^ $(ALL_LDLIBS)
 
 %.o: %.c
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(ALL_CFLAGS) -c $< -o $@
 
 # Ensure LUTs are present before compiling elements that use them
 gstgray16norm.o: $(LUT_HEADERS)
 gstgray16color.o: $(LUT_HEADERS)
 
-# Generate all LUT headers when any is missing or older than lut_gen.py
-$(LUT_HEADERS): lut_gen.py
+# Generate all LUT headers when any is missing or older than lut_gen.py.
+# Grouped target (GNU make 4.3+): one run makes all headers.
+$(LUT_HEADERS) &: lut_gen.py
 	@echo "Generating LUT headers (turbo, viridis, magma, jet, prism)..."
 	@python3 lut_gen.py --all
 
@@ -76,15 +78,13 @@ uninstall:
 	$(RM) -f "$(INSTALL_DIR)/$(TARGET)"
 
 clean:
-	$(RM) -f $(OBJ) $(TARGET) $(LUT_HEADERS) \
-		gstgray16rgb.o
+	$(RM) -f $(OBJ) $(TARGET) $(LUT_HEADERS)
 
 # Quick build with sanitizers
 debug:
 	$(MAKE) clean
-	$(MAKE) OPT=-O0 SANITIZERS="-fsanitize=address,undefined" CFLAGS+=" -g"
+	$(MAKE) OPT="-O0 -g" SANITIZERS="-fsanitize=address,undefined"
 
-# Simple smoke test (requires gst-inspect-1.0)
 TESTS_DIR := tests
 
 # Test entry points
