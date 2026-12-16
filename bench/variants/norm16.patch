@@ -1,0 +1,51 @@
+diff -ru a/gstgray16norm.c b/gstgray16norm.c
+--- a/gstgray16norm.c
++++ b/gstgray16norm.c
+@@ -536,15 +536,15 @@
+     const guint32 range = (guint32) (maxPixelValue - minPixelValue);
+ 
+ #if GST_GRAY16NORM_HAVE_NEON && defined(__aarch64__)
+-    /* NEON path: Q16 factor: val = ((t * scale_q16) + 2^15) >> 16; then narrow/saturate.
+-     * t <= range keeps t * scale_q16 below 2^32. */
+-    const guint32 scale_q16 = ((255u << 16) + (range >> 1)) / range;
++    /* Normalized factor: 2^15 <= scale_n < 2^16, val = round ((t * scale_n) >> s) */
++    int s = 0;
++    while ((((guint64) 255 << (s + 1)) + (range >> 1)) / range < 65536u)
++      s++;
++    const guint16 scale_n = (guint16) ((((guint64) 255 << s) + (range >> 1)) / range);
+     const uint16x8_t vmin_dup = vdupq_n_u16 ((uint16_t) minPixelValue);
+-    const uint32x4_t vscale_dup = vdupq_n_u32 (scale_q16);
++    const uint16x4_t vscale_n = vdup_n_u16 (scale_n);
+     const uint16x8_t vrange_dup = vdupq_n_u16 ((uint16_t) range);
+-    const uint32x4_t vround_dup = vdupq_n_u32 (1u << 15);
+-    GST_LOG_OBJECT (self, "normalize: NEON scale_q16=%u (range=%u)",
+-                    (unsigned) scale_q16, (unsigned) range);
++    const int32x4_t vshift = vdupq_n_s32 (-s);
+ 
+     for (gsize y = 0; y < height; y++) {
+       const guint8 *in_line_u8 = in_base + y * in_stride;
+@@ -557,12 +557,9 @@
+         /* t = clamp(v - min, 0..range) */
+         uint16x8_t t = vqsubq_u16 (vin, vmin_dup);
+         t = vminq_u16 (t, vrange_dup);
+-        /* widen to 32 bits, then round + t * scale */
+-        uint32x4_t lo = vmlaq_u32 (vround_dup, vmovl_u16 (vget_low_u16 (t)), vscale_dup);
+-        uint32x4_t hi = vmlaq_u32 (vround_dup, vmovl_u16 (vget_high_u16 (t)), vscale_dup);
+-        uint16x4_t lo16 = vshrn_n_u32 (lo, 16);
+-        uint16x4_t hi16 = vshrn_n_u32 (hi, 16);
+-        uint16x8_t packed16 = vcombine_u16 (lo16, hi16);
++        uint32x4_t lo = vrshlq_u32 (vmull_u16 (vget_low_u16 (t), vscale_n), vshift);
++        uint32x4_t hi = vrshlq_u32 (vmull_u16 (vget_high_u16 (t), vscale_n), vshift);
++        uint16x8_t packed16 = vcombine_u16 (vqmovn_u32 (lo), vqmovn_u32 (hi));
+         /* narrow with saturation to [0..255] */
+         uint8x8_t packed8 = vqmovn_u16 (packed16);
+         vst1_u8 (out_line + x, packed8);
+@@ -576,7 +573,7 @@
+           out_line[x] = 255;
+         } else {
+           const guint32 t = (guint32) (v - minPixelValue);
+-          const guint32 val = (t * scale_q16 + (1u << 15)) >> 16;
++          const guint32 val = (guint32) (((guint64) t * scale_n + (1ull << (s - 1))) >> s);
+           out_line[x] = (val > 255u) ? 255u : (guint8) val;
+         }
+       }
