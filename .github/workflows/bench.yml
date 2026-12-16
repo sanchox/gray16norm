@@ -54,6 +54,9 @@ jobs:
           fi
           BASE_REF="$BASE_REF" bash bench/run.sh
 
+      - name: Build static kernel benchmark
+        run: make bench/bench_kernels-static
+
       - name: Write job summary
         if: always()
         run: |
@@ -74,3 +77,5 @@ jobs:
             bench/out/kernels.csv
             bench/out/elements.txt
             bench/out/elements.csv
+            bench/bench_kernels-static
+            bench/device_run.sh

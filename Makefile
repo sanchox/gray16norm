@@ -86,6 +86,7 @@ uninstall:
 
 clean:
 	$(RM) -f $(OBJ) $(TARGET) $(LUT_HEADERS) $(CHECK_PROGS) $(BENCH_PROG) \
+		$(BENCH_PROG)-static \
 		$(TESTS_DIR)/check/registry.bin
 
 # Quick build with sanitizers
@@ -136,6 +137,13 @@ $(BENCH_PROG): bench/bench_kernels.c gray16kernels.o gray16kernels.h
 	$(CC) $(ALL_CFLAGS) -I. \
 		-DBENCH_CFLAGS='"$(CSTD) $(OPT) $(ARCH_CFLAGS) $(SIMD_CFLAGS) $(CFLAGS)"' \
 		-o $@ $< gray16kernels.o $(SANITIZERS) $(LDFLAGS) $(ALL_LDLIBS) -lm
+
+# Static kernel benchmark for other devices (libc only)
+$(BENCH_PROG)-static: bench/bench_kernels.c gray16kernels.c gray16kernels.h
+	$(CC) $(CSTD) $(WARN) $(OPT) $(ARCH_CFLAGS) $(SIMD_CFLAGS) $(CFLAGS) \
+		$(shell $(PKG_CONFIG) --cflags glib-2.0) -I. \
+		-DBENCH_CFLAGS='"$(CSTD) $(OPT) $(ARCH_CFLAGS) $(SIMD_CFLAGS) $(CFLAGS)"' \
+		-static -o $@ bench/bench_kernels.c gray16kernels.c $(LDFLAGS) -lm
 
 bench:
 	@bash bench/run.sh

@@ -192,6 +192,14 @@ The workflow `.github/workflows/bench.yml` runs the benchmarks on x86-64 and arm
 
 Element times also depend on the placement of code and data in memory. On some machines, two builds that run the same number of instructions differ by up to 30%. To compare kernel versions, use the kernel benchmark.
 
+To measure the kernels on another device (for example a board or an Android phone with Cortex-A53 or Cortex-A55 cores), build a static binary and run it on each CPU type of the device. The bench workflow also uploads the aarch64 binary as an artifact.
+
+```bash
+make bench/bench_kernels-static          # on an aarch64 host
+adb push bench/bench_kernels-static bench/device_run.sh /data/local/tmp/
+adb shell "cd /data/local/tmp && chmod +x bench_kernels-static && sh device_run.sh ./bench_kernels-static"
+```
+
 `bench/layout.sh REF...` measures how much code placement alone changes the element times. For each git ref it links the same objects with a pad of 0 to 112 bytes before them (environment variable `PADS`), so only the code address changes. A difference between refs that is smaller than the spread over pads is not evidence of a code change. The workflow `.github/workflows/layout.yml` runs it on x86-64 and arm64.
 
 ## SIMD backends and performance

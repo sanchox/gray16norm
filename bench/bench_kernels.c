@@ -12,6 +12,9 @@
  *   C version (paired, so slow drift of the machine cancels out).
  *
  * Usage: bench_kernels [--rounds N] [--sample-ms MS] [--csv FILE]
+ *
+ * Uses libc only (no GLib calls), so it links statically for other
+ * devices: make bench/bench_kernels-static
  */
 
 #define _GNU_SOURCE /* NOLINT(bugprone-reserved-identifier): sched_getcpu */
@@ -41,6 +44,17 @@ static const guint8 *src;
 static guint8 *dst;
 static const gsize src_stride = (gsize) WIDTH * 2, dst_stride = WIDTH;
 static volatile guint32 sink;
+static guint32 rng_state = 1;
+
+/* xorshift32: integer in [lo, hi) */
+static guint32
+rng_range (guint32 lo, guint32 hi)
+{
+  rng_state ^= rng_state << 13;
+  rng_state ^= rng_state >> 17;
+  rng_state ^= rng_state << 5;
+  return lo + rng_state % (hi - lo);
+}
 
 #if defined(BENCH_NEON_VARIANTS)
 /* Q8 factor with vmull_u16: max error 57 levels. */
@@ -167,26 +181,27 @@ cmp_double (const void *a, const void *b)
 static void
 median_ci (const double *v, guint n, double *med, double *lo, double *hi)
 {
-  double *s = g_memdup2 (v, n * sizeof (double));
+  double *s = malloc (n * sizeof (double));
+  memcpy (s, v, n * sizeof (double));
   qsort (s, n, sizeof (double), cmp_double);
   *med = n % 2 ? s[n / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
   const double half = 0.98 * sqrt ((double) n);
   gint l = (gint) floor (n / 2.0 - half), h = (gint) ceil (n / 2.0 + half) - 1;
   *lo = s[CLAMP (l, 0, (gint) n - 1)];
   *hi = s[CLAMP (h, 0, (gint) n - 1)];
-  g_free (s);
+  free (s);
 }
 
 static int
 max_error_vs_c (Norm8Fn fn)
 {
-  guint8 *ref = g_malloc (dst_stride * HEIGHT);
+  guint8 *ref = malloc (dst_stride * HEIGHT);
   int err = 0;
   gray16_norm8_c (src, src_stride, ref, dst_stride, WIDTH, HEIGHT, LO, HI);
   fn (src, src_stride, dst, dst_stride, WIDTH, HEIGHT, LO, HI);
   for (gsize i = 0; i < dst_stride * HEIGHT; i++)
     err = MAX (err, abs ((int) dst[i] - (int) ref[i]));
-  g_free (ref);
+  free (ref);
   return err;
 }
 
@@ -199,10 +214,9 @@ main (int argc, char **argv)
 
   for (int i = 1; i + 1 < argc; i += 2) {
     if (!strcmp (argv[i], "--rounds"))
-      rounds = (guint) CLAMP (g_ascii_strtoull (argv[i + 1], NULL, 10), 3,
-          MAX_ROUNDS);
+      rounds = (guint) CLAMP (strtoul (argv[i + 1], NULL, 10), 3, MAX_ROUNDS);
     else if (!strcmp (argv[i], "--sample-ms"))
-      sample_ms = g_ascii_strtod (argv[i + 1], NULL);
+      sample_ms = strtod (argv[i + 1], NULL);
     else if (!strcmp (argv[i], "--csv"))
       csv_path = argv[i + 1];
   }
@@ -213,12 +227,11 @@ main (int argc, char **argv)
   if (sched_setaffinity (0, sizeof (set), &set) != 0)
     fprintf (stderr, "warning: cannot pin to one CPU\n");
 
-  guint16 *frame = g_new (guint16, (gsize) WIDTH * HEIGHT);
-  GRand *rand = g_rand_new_with_seed (1);
+  guint16 *frame = malloc ((gsize) WIDTH * HEIGHT * sizeof (guint16));
   for (gsize i = 0; i < (gsize) WIDTH * HEIGHT; i++)
-    frame[i] = GUINT16_TO_LE ((guint16) g_rand_int_range (rand, LO, HI + 1));
+    frame[i] = GUINT16_TO_LE ((guint16) rng_range (LO, HI + 1));
   src = (const guint8 *) frame;
-  dst = g_malloc (dst_stride * HEIGHT);
+  dst = malloc (dst_stride * HEIGHT);
 
   const Version versions[] = {
     {"minmax", "c", run_reduce, (AnyFn) gray16_minmax_c},
@@ -265,13 +278,13 @@ main (int argc, char **argv)
   for (guint v = 0; v < nv; v++)
     sample_ns (&versions[v], 2);
 
-  double *t = g_new0 (double, (gsize) nv * rounds);
+  double *t = calloc ((gsize) nv * rounds, sizeof (double));
   guint order[G_N_ELEMENTS (versions)];
   for (guint v = 0; v < nv; v++)
     order[v] = v;
   for (guint r = 0; r < rounds; r++) {
     for (guint i = nv - 1; i > 0; i--) {
-      const guint j = (guint) g_rand_int_range (rand, 0, (gint32) i + 1);
+      const guint j = rng_range (0, i + 1);
       const guint x = order[i];
       order[i] = order[j];
       order[j] = x;
@@ -313,7 +326,7 @@ main (int argc, char **argv)
       be = "neon";
     gchar err[16] = "0";
     if (!strcmp (versions[v].kernel, "norm8"))
-      g_snprintf (err, sizeof (err), "%d", max_error_vs_c ((Norm8Fn)
+      snprintf (err, sizeof (err), "%d", max_error_vs_c ((Norm8Fn)
               versions[v].fn));
     printf ("| %s | %s | %s | %.3f (%.3f..%.3f) | %.3f (%.3f..%.3f) | %s |\n",
         versions[v].kernel, versions[v].version, be, med / 1e6, lo / 1e6,
@@ -340,9 +353,8 @@ main (int argc, char **argv)
   }
 #endif
 
-  g_free (t);
-  g_free (frame);
-  g_free (dst);
-  g_rand_free (rand);
+  free (t);
+  free (frame);
+  free (dst);
   return sink == 0x12345678 ? 1 : 0;
 }
