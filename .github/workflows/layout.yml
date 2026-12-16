@@ -5,6 +5,7 @@ on:
     paths:
       - "bench/layout.sh"
       - "bench/layout_summary.py"
+      - "bench/noise.sh"
       - ".github/workflows/layout.yml"
   workflow_dispatch:
     inputs:
@@ -67,16 +68,22 @@ jobs:
             exit 0
           fi
           cd bench/out-layout
-          for v in *-p0; do
+          for v in *-p0 *-p16; do
             echo "== $v"
             GST_REGISTRY_1_0="$PWD/reg-$v.bin" GST_PLUGIN_PATH_1_0="$PWD/$v" \
               perf stat -e cycles,instructions,branch-misses,cache-misses \
               ./bench "gray16norm ! video/x-raw,format=RGB" 300 1920 1080
           done
 
+      - name: Run-to-run noise
+        if: always()
+        run: bash bench/noise.sh "bench/out-layout/$(git rev-parse --short HEAD)-p0"
+
       - name: Write job summary
         if: always()
-        run: cat bench/out-layout/layout.txt >>"$GITHUB_STEP_SUMMARY" || true
+        run: |
+          cat bench/out-layout/layout.txt >>"$GITHUB_STEP_SUMMARY" || true
+          cat bench/out-noise/noise.txt >>"$GITHUB_STEP_SUMMARY" || true
 
       - uses: actions/upload-artifact@v6
         if: always()
@@ -86,3 +93,5 @@ jobs:
             bench/out-layout/layout.csv
             bench/out-layout/layout.txt
             bench/out-layout/builds.txt
+            bench/out-noise/noise.txt
+            bench/out-noise/topology.txt

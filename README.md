@@ -202,6 +202,8 @@ adb shell "cd /data/local/tmp && chmod +x bench_kernels-static && sh device_run.
 
 `bench/layout.sh REF...` measures how much code placement alone changes the element times. For each git ref it links the same objects with a pad of 0 to 112 bytes before them (environment variable `PADS`), so only the code address changes. A difference between refs that is smaller than the spread over pads is not evidence of a code change. The workflow `.github/workflows/layout.yml` runs it on x86-64 and arm64.
 
+`bench/noise.sh PLUGIN_DIR` runs one build many times with different CPU pinning (none, one CPU, two SMT siblings, two cores) and frame sizes (1920x1080 and 320x240), and reports the spread of the time per frame and, if perf has hardware counters, of cycles and instructions.
+
 ## SIMD backends and performance
 
 The pixel kernels are in `gray16kernels.c`. Each kernel has a C version and an accelerated version. Both give the same bytes.
