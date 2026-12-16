@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 /*
- * gray16color — fast table-driven Gray16 → Color converter without normalization.
+ * gray16color: table-driven GRAY16_LE -> color converter without normalization.
  *
  * - Sink caps:  video/x-raw, format=GRAY16_LE
  * - Src caps:   video/x-raw, format={ RGBx, BGRx, RGBA, BGRA, RGB16, BGR16, RGB15 }
@@ -8,9 +8,6 @@
  * The element performs a direct lookup: dst_pixel = LUT[src16], where LUT has 65536
  * entries prepacked for the negotiated output format. Palettes are taken from
  * generated headers (turbo/viridis/magma/jet/prism). No auto-range or scaling here.
- *
- * Intended for aarch64. NEON is not strictly required since the hot path
- * is a memory-bound lookup + store. Writes are 32-bit aligned when using RGBx/BGRx/RGBA/BGRA.
  */
 
 #include <gst/gst.h>
@@ -48,10 +45,13 @@ typedef struct _GstGray16Color {
   GstVideoInfo in_info;
   GstVideoInfo out_info;
 
+  /* Properties, protected by the object lock */
   GstGray16ColorPalette palette;
   guint8 alpha; /* for RGBA/BGRA */
+  gboolean lut_dirty;
 
-  /* Prepacked LUT for current palette+format; always 65536 entries. */
+  /* Prepacked LUT for current palette+format; always 65536 entries.
+   * Accessed only from the streaming thread. */
   GBytes *lut_bytes; /* owns memory */
   const void *lut_ptr; /* mapped pointer */
   gsize lut_stride; /* element size: 2 or 4 bytes */
@@ -94,9 +94,9 @@ enum {
   PROP_ALPHA,
 };
 
-static inline const uint8_t (*get_palette_triplets (GstGray16Color *self))[3]
+static inline const uint8_t (*get_palette_triplets (GstGray16ColorPalette palette))[3]
 {
-  switch (self->palette) {
+  switch (palette) {
     default:
     case GST_GRAY16COLOR_PALETTE_TURBO:   return gray16_to_rgb;
     case GST_GRAY16COLOR_PALETTE_VIRIDIS: return gray16_to_rgb_viridis;
@@ -119,8 +119,15 @@ static inline void free_lut (GstGray16Color *self)
 static gboolean build_lut_for_format (GstGray16Color *self)
 {
   const GstVideoFormat fmt = GST_VIDEO_INFO_FORMAT (&self->out_info);
-  const uint8_t (*pal)[3] = get_palette_triplets (self);
   gsize elem_size = 0;
+
+  GST_OBJECT_LOCK (self);
+  const GstGray16ColorPalette palette = self->palette;
+  const guint8 alpha = self->alpha;
+  self->lut_dirty = FALSE;
+  GST_OBJECT_UNLOCK (self);
+
+  const uint8_t (*pal)[3] = get_palette_triplets (palette);
 
   if (fmt == GST_VIDEO_FORMAT_RGBx || fmt == GST_VIDEO_FORMAT_BGRx ||
       fmt == GST_VIDEO_FORMAT_RGBA || fmt == GST_VIDEO_FORMAT_BGRA) {
@@ -148,7 +155,7 @@ static gboolean build_lut_for_format (GstGray16Color *self)
     const gboolean is_rgbx = (fmt == GST_VIDEO_FORMAT_RGBx);
     const gboolean is_bgrx = (fmt == GST_VIDEO_FORMAT_BGRx);
     const gboolean is_rgba = (fmt == GST_VIDEO_FORMAT_RGBA);
-    const guint32 A = (guint32) self->alpha; /* goes to highest byte */
+    const guint32 A = (guint32) alpha; /* goes to highest byte */
     for (guint i = 0; i < 65536; i++) {
       const guint8 r = pal[i][0], g = pal[i][1], b = pal[i][2];
       guint32 px;
@@ -234,7 +241,12 @@ gst_gray16color_transform_frame (GstVideoFilter *vf, GstVideoFrame *inframe, Gst
   const gsize w = GST_VIDEO_FRAME_WIDTH (inframe);
   const gsize h = GST_VIDEO_FRAME_HEIGHT (inframe);
 
-  /* const guint format = GST_VIDEO_INFO_FORMAT (&self->out_info); */
+  GST_OBJECT_LOCK (self);
+  const gboolean lut_dirty = self->lut_dirty;
+  GST_OBJECT_UNLOCK (self);
+  if (G_UNLIKELY (lut_dirty) && !build_lut_for_format (self))
+    return GST_FLOW_ERROR;
+
   const gsize elem = self->lut_stride; /* 2 or 4 */
   const guint8 *lut = (const guint8 *) self->lut_ptr;
 
@@ -242,7 +254,6 @@ gst_gray16color_transform_frame (GstVideoFilter *vf, GstVideoFrame *inframe, Gst
     const guint8 *src = in_base + y * in_stride;
     guint8 *dst = out_base + y * out_stride;
     for (gsize x = 0; x < w; x++) {
-      /* Read little-endian 16-bit to be robust even if upstream provides bytes swapped */
       const guint16 v = GST_READ_UINT16_LE (src + (x << 1));
       const guint8 *p = lut + ((gsize)v * elem);
       if (elem == 4) {
@@ -332,24 +343,24 @@ static void gst_gray16color_set_property (GObject *object, guint prop_id, const 
         else if (g_ascii_strcasecmp (s, "magma") == 0) p = GST_GRAY16COLOR_PALETTE_MAGMA;
         else if (g_ascii_strcasecmp (s, "jet") == 0) p = GST_GRAY16COLOR_PALETTE_JET;
         else if (g_ascii_strcasecmp (s, "prism") == 0) p = GST_GRAY16COLOR_PALETTE_PRISM;
+        else GST_WARNING_OBJECT (self, "Unknown palette '%s', using turbo", s);
       }
+      GST_OBJECT_LOCK (self);
       if (p != self->palette) {
         self->palette = p;
-        /* During construction, out_info.finfo may be NULL. Avoid
-         * GST_VIDEO_INFO_FORMAT() until set_info() initializes it. */
-        if (self->out_info.finfo != NULL)
-          (void) build_lut_for_format (self);
+        self->lut_dirty = TRUE;
       }
+      GST_OBJECT_UNLOCK (self);
       break; }
     case PROP_ALPHA: {
       guint a = g_value_get_uint (value);
       if (a > 255) a = 255;
+      GST_OBJECT_LOCK (self);
       if (self->alpha != (guint8)a) {
         self->alpha = (guint8)a;
-        /* Avoid dereferencing out_info.finfo before it is set. */
-        if (self->out_info.finfo != NULL)
-          (void) build_lut_for_format (self);
+        self->lut_dirty = TRUE;
       }
+      GST_OBJECT_UNLOCK (self);
       break; }
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
@@ -359,6 +370,7 @@ static void gst_gray16color_set_property (GObject *object, guint prop_id, const 
 static void gst_gray16color_get_property (GObject *object, guint prop_id, GValue *value, GParamSpec *pspec)
 {
   GstGray16Color *self = GST_GRAY16COLOR (object);
+  GST_OBJECT_LOCK (self);
   switch (prop_id) {
     case PROP_PALETTE: {
       const char *name = "turbo";
@@ -377,6 +389,7 @@ static void gst_gray16color_get_property (GObject *object, guint prop_id, GValue
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
   }
+  GST_OBJECT_UNLOCK (self);
 }
 
 static void gst_gray16color_finalize (GObject *object)
@@ -421,7 +434,7 @@ static void gst_gray16color_class_init (GstGray16ColorClass *klass)
       0, 255, 255,
       G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
 
-  GST_DEBUG_CATEGORY_INIT (gst_gray16color_debug, "gray16color", 0, "Gray16→Color LUT");
+  GST_DEBUG_CATEGORY_INIT (gst_gray16color_debug, "gray16color", 0, "Gray16->Color LUT");
 }
 
 static void gst_gray16color_init (GstGray16Color *self)
@@ -430,6 +443,7 @@ static void gst_gray16color_init (GstGray16Color *self)
   memset (&self->out_info, 0, sizeof (self->out_info));
   self->palette = GST_GRAY16COLOR_PALETTE_TURBO;
   self->alpha = 255;
+  self->lut_dirty = FALSE;
   self->lut_bytes = NULL;
   self->lut_ptr = NULL;
   self->lut_stride = 0;
