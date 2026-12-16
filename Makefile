@@ -53,7 +53,7 @@ INSTALL_DIR ?= $(HOME)/.local/lib/gstreamer-1.0
 
 .PHONY: all clean install uninstall debug \
         check coverage test test-smoke test-functional test-lut test-build \
-        test-all bench \
+        test-all bench perf-check \
         format check-format lint style \
         generate-luts
 
@@ -163,6 +163,11 @@ $(BENCH_PROG)-static: bench/bench_kernels.c gray16kernels.c gray16kernels.h
 
 bench:
 	@bash bench/run.sh
+
+# Instructions per frame against BASE_REF (default HEAD)
+BASE_REF ?= HEAD
+perf-check:
+	@bash bench/perf_check.sh "$(BASE_REF)"
 
 # Code style helpers
 format:

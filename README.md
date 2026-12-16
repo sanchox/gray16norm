@@ -170,6 +170,7 @@ All tests use the plugin in the repository root (no install).
 - `make test-build`: build system checks (`tests/build.sh`): `make -j8` runs the LUT generator once, `CFLAGS` from the environment and the command line are added to the required flags, `make debug` uses sanitizers.
 - `make test-all`: all of the above.
 - `make coverage`: line and branch coverage of `make check` (needs `gcovr`).
+- `make perf-check BASE_REF=<ref>`: performance regression test (`bench/perf_check.sh`). It counts the user-space instructions per frame of each element for the working tree and for BASE_REF, and fails if a config needs more than 1% (`THRESHOLD`) more instructions. Instruction counts do not depend on machine load, so small changes are visible. It uses `perf` if the CPU counters are available, else `valgrind --tool=callgrind`.
 
 Test variants:
 
@@ -180,7 +181,7 @@ ASAN_OPTIONS=detect_leaks=0 make check OPT="-O1 -g" \
   SANITIZERS="-fsanitize=address,undefined"
 ```
 
-The workflow `.github/workflows/ci.yml` runs the tests on x86-64 and arm64 (GitHub-hosted runners), with SIMD on and off, and with sanitizers, and reports the coverage.
+The workflow `.github/workflows/ci.yml` runs the tests on x86-64 and arm64 (GitHub-hosted runners), with SIMD on and off, and with sanitizers, compares the instruction counts with the previous commit (or the pull request base), and reports the coverage.
 
 ## Benchmarks
 
