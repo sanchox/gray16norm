@@ -163,10 +163,13 @@ All tests use the plugin in the repository root (no install).
 
 - `make check`: kernel tests and element tests (`tests/check/`, GstCheck and GstHarness).
   - Kernel tests: each accelerated kernel must give the same bytes as the C kernel. The C kernels must match exact arithmetic. Inputs cover all 65536 values, widths around the 8-pixel vector size, row padding and unaligned rows. Writes outside the row are errors.
-  - Element tests: the output of each element must match values from exact arithmetic, for all output formats, odd widths, row strides, property changes during playback, empty ranges and caps changes.
+  - Element tests: the output of each element must match values from exact arithmetic, for all output formats, odd widths, row strides, property changes during playback, empty ranges and caps changes. Stress tests change properties from other threads while frames flow (`gst_harness_stress_property_start_full`).
 - `make test-smoke`: run `gst-inspect-1.0` for each element; fail if an element is missing.
 - `make test-functional`: short `gst-launch-1.0` pipelines; fail if a pipeline fails.
+- `make test-lut`: unit tests of `lut_gen.py` (`tests/test_lut_gen.py`): every palette, `--all`, aliases and errors.
+- `make test-build`: build system checks (`tests/build.sh`): `make -j8` runs the LUT generator once, `CFLAGS` from the environment and the command line are added to the required flags, `make debug` uses sanitizers.
 - `make test-all`: all of the above.
+- `make coverage`: line and branch coverage of `make check` (needs `gcovr`).
 
 Test variants:
 
@@ -177,7 +180,7 @@ ASAN_OPTIONS=detect_leaks=0 make check OPT="-O1 -g" \
   SANITIZERS="-fsanitize=address,undefined"
 ```
 
-The workflow `.github/workflows/ci.yml` runs the tests on x86-64 and arm64 (GitHub-hosted runners), with SIMD on and off, and with sanitizers.
+The workflow `.github/workflows/ci.yml` runs the tests on x86-64 and arm64 (GitHub-hosted runners), with SIMD on and off, and with sanitizers, and reports the coverage.
 
 ## Benchmarks
 

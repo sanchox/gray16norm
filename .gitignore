@@ -21,3 +21,6 @@ tests/check/registry.bin
 *.dSYM/
 *.swp
 .DS_Store
+__pycache__/
+*.gcda
+*.gcno

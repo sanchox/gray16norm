@@ -131,6 +131,34 @@ frame_px (GstVideoFrame * frame, gint x, gint y, gint bpp)
   return frame_row (frame, y) + (gsize) x * bpp;
 }
 
+/* Caps query on an unlinked pad of "factory": the result must have
+ * exactly the formats in "formats". With "filter", only filtered formats. */
+static G_GNUC_UNUSED void
+check_pad_caps (const gchar * factory, const gchar * pad_name,
+    const gchar * filter_str, const gchar * const *formats, guint n_formats)
+{
+  GstElement *e = gst_element_factory_make (factory, NULL);
+  GstPad *pad;
+  GstCaps *filter = filter_str ? gst_caps_from_string (filter_str) : NULL;
+  GstCaps *caps;
+  GstCaps *want = gst_caps_new_empty ();
+
+  fail_unless (e != NULL);
+  pad = gst_element_get_static_pad (e, pad_name);
+  caps = gst_pad_query_caps (pad, filter);
+  for (guint i = 0; i < n_formats; i++)
+    gst_caps_append (want, gst_caps_new_simple ("video/x-raw", "format",
+            G_TYPE_STRING, formats[i], NULL));
+  fail_unless (gst_caps_is_subset (caps, want) && gst_caps_is_subset (want,
+          caps), "pad %s of %s: got %" GST_PTR_FORMAT, pad_name, factory, caps);
+  gst_caps_unref (want);
+  gst_caps_unref (caps);
+  if (filter)
+    gst_caps_unref (filter);
+  gst_object_unref (pad);
+  gst_object_unref (e);
+}
+
 /* Frame sizes that cover vector bodies and scalar tails */
 static const gint test_widths[] = { 1, 7, 8, 9, 15, 16, 17, 101 };
 static const gint test_heights[] = { 1, 2, 3, 3, 2, 1, 4, 5 };
