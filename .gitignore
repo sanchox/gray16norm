@@ -10,6 +10,7 @@
 gray16_to_rgb_lut*.h
 bench/out*/
 bench/bench_kernels
+bench/bench_kernels-static
 tests/check/kernels
 tests/check/elements/gray16norm
 tests/check/elements/gray16color
