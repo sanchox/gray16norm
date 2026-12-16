@@ -1,0 +1,50 @@
+# validateflow test of the vector checker.
+# Rebuild with: python3 tests/vectors/make_vectors.py
+meta,
+    args = {
+        "filesrc location=$(test_dir)/../vectors/checker.gray16 \
+         ! rawvideoparse format=gray16-le width=40 height=10 plane-strides=<80> framerate=30/1 \
+         ! tee name=t \
+         t. ! queue ! gray16norm name=c00 ! video/x-raw,format=GRAY8 ! fakesink \
+         t. ! queue ! gray16norm auto-range=false black-level=1000 white-level=20000 name=c01 ! video/x-raw,format=GRAY8 ! fakesink \
+         t. ! queue ! gray16norm auto-range=false name=c02 ! video/x-raw,format=GRAY8 ! fakesink \
+         t. ! queue ! gray16norm auto-range=false black-level=30000 white-level=10000 name=c03 ! video/x-raw,format=GRAY8 ! fakesink \
+         t. ! queue ! gray16norm minmax-every-n=3 name=c04 ! video/x-raw,format=GRAY8 ! fakesink \
+         t. ! queue ! gray16norm palette=turbo name=c05 ! video/x-raw,format=RGB ! fakesink \
+         t. ! queue ! gray16norm palette=viridis name=c06 ! video/x-raw,format=BGR ! fakesink \
+         t. ! queue ! gray16norm palette=magma name=c07 ! video/x-raw,format=RGBx ! fakesink \
+         t. ! queue ! gray16norm palette=jet auto-range=false black-level=500 white-level=3000 name=c08 ! video/x-raw,format=BGRx ! fakesink \
+         t. ! queue ! gray16norm palette=prism auto-range=false name=c09 ! video/x-raw,format=RGBA ! fakesink \
+         t. ! queue ! gray16norm palette=turbo name=c10 ! video/x-raw,format=BGRA ! fakesink \
+         t. ! queue ! gray16norm minmax-every-n=2 palette=viridis name=c11 ! video/x-raw,format=RGBx ! fakesink \
+         t. ! queue ! gray16color palette=turbo name=c12 ! video/x-raw,format=RGBx ! fakesink \
+         t. ! queue ! gray16color palette=viridis name=c13 ! video/x-raw,format=BGRx ! fakesink \
+         t. ! queue ! gray16color palette=magma alpha=128 name=c14 ! video/x-raw,format=RGBA ! fakesink \
+         t. ! queue ! gray16color palette=jet name=c15 ! video/x-raw,format=BGRA ! fakesink \
+         t. ! queue ! gray16color palette=prism name=c16 ! video/x-raw,format=RGB16 ! fakesink \
+         t. ! queue ! gray16color name=c17 ! video/x-raw,format=BGR16 ! fakesink \
+         t. ! queue ! gray16color palette=viridis name=c18 ! video/x-raw,format=RGB15 ! fakesink \
+         t. ! queue ! gray16window name=c19 ! video/x-raw,format=GRAY8 ! fakesink",
+    },
+    configs = {
+        "$(validateflow), pad=c00:src, record-buffers=true, buffers-checksum=md5",
+        "$(validateflow), pad=c01:src, record-buffers=true, buffers-checksum=md5",
+        "$(validateflow), pad=c02:src, record-buffers=true, buffers-checksum=md5",
+        "$(validateflow), pad=c03:src, record-buffers=true, buffers-checksum=md5",
+        "$(validateflow), pad=c04:src, record-buffers=true, buffers-checksum=md5",
+        "$(validateflow), pad=c05:src, record-buffers=true, buffers-checksum=md5",
+        "$(validateflow), pad=c06:src, record-buffers=true, buffers-checksum=md5",
+        "$(validateflow), pad=c07:src, record-buffers=true, buffers-checksum=md5",
+        "$(validateflow), pad=c08:src, record-buffers=true, buffers-checksum=md5",
+        "$(validateflow), pad=c09:src, record-buffers=true, buffers-checksum=md5",
+        "$(validateflow), pad=c10:src, record-buffers=true, buffers-checksum=md5",
+        "$(validateflow), pad=c11:src, record-buffers=true, buffers-checksum=md5",
+        "$(validateflow), pad=c12:src, record-buffers=true, buffers-checksum=md5",
+        "$(validateflow), pad=c13:src, record-buffers=true, buffers-checksum=md5",
+        "$(validateflow), pad=c14:src, record-buffers=true, buffers-checksum=md5",
+        "$(validateflow), pad=c15:src, record-buffers=true, buffers-checksum=md5",
+        "$(validateflow), pad=c16:src, record-buffers=true, buffers-checksum=md5",
+        "$(validateflow), pad=c17:src, record-buffers=true, buffers-checksum=md5",
+        "$(validateflow), pad=c18:src, record-buffers=true, buffers-checksum=md5",
+        "$(validateflow), pad=c19:src, record-buffers=true, buffers-checksum=md5",
+    }

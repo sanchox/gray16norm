@@ -167,9 +167,10 @@ All tests use the plugin in the repository root (no install).
 - `make test-smoke`: run `gst-inspect-1.0` for each element; fail if an element is missing.
 - `make test-functional`: short `gst-launch-1.0` pipelines; fail if a pipeline fails.
 - Caps tests (`tests/check/elements/caps.c`): accept-caps queries on both pads, the caps transform in both directions (formats, kept and removed fields, ANY, EMPTY, filters, several structures), and `set_caps` with caps that the pads reject.
-- Test vectors (`tests/check/elements/vectors.c`): every case of `tests/vectors/vectors.txt` must give the expected MD5 for each output frame. See "Test vectors" below.
+- Test vectors (`tests/check/elements/vectors.c`): every case of `tests/vectors/vectors.txt` must give the expected MD5 for each output frame (GstHarness) and for all output frames (`videocodectestsink`). See "Test vectors" below.
 - `make test-python`: unit tests of `lut_gen.py` (every palette, `--all`, aliases and errors) and a check that the committed test vectors match the reference model.
 - `make test-build`: build system checks (`tests/build.sh`): `make -j8` runs the LUT generator once, `CFLAGS` from the environment and the command line are added to the required flags, `make debug` uses sanitizers.
+- `make test-validate`: validateflow tests (`tests/validate.sh`, needs `gst-validate-1.0`). See "Test vectors" below.
 - `make test-all`: all of the above.
 - `make coverage`: line and branch coverage of `make check` (needs `gcovr`).
 - `make perf-check BASE_REF=<ref>`: performance regression test (`bench/perf_check.sh`). It counts the user-space instructions per frame of each element for the working tree and for BASE_REF, and fails if a config needs more than 1% (`THRESHOLD`) more instructions. Instruction counts do not depend on machine load, so small changes are visible. It uses `perf` if the CPU counters are available, else `valgrind --tool=callgrind`.
@@ -183,19 +184,40 @@ ASAN_OPTIONS=detect_leaks=0 make check OPT="-O1 -g" \
   SANITIZERS="-fsanitize=address,undefined"
 ```
 
-The workflow `.github/workflows/ci.yml` runs the tests on x86-64 and arm64 (GitHub-hosted runners), with SIMD on and off, and with sanitizers, compares the instruction counts with the previous commit (or the pull request base), and reports the coverage.
+Tests that need `videocodectestsink` (gst-plugins-bad) or `gst-validate-1.0` are skipped when the tool is missing. Set `GRAY16_REQUIRE_TOOLS=1` to make a missing tool a failure.
+
+The workflow `.github/workflows/ci.yml` runs the tests on x86-64 and arm64 (GitHub-hosted runners), with SIMD on and off, and with sanitizers, compares the instruction counts with the previous commit (or the pull request base), and reports the coverage. It installs gst-plugins-bad, builds gst-devtools and sets `GRAY16_REQUIRE_TOOLS=1`.
 
 ## Test vectors
 
-`tests/vectors/` holds input frames (`*.gray16`, raw GRAY16_LE, frames one after the other) and `vectors.txt`, the expected output for each case. As with codec conformance streams, the expected value is the MD5 of each output frame, over the visible bytes of each row (no row padding). A numpy reference model of each element computes the expected values (`tests/vectors/make_vectors.py`); it does not use the C code. All builds (x86-64, aarch64, NEON, `SIMD=0`) must give the same bytes.
+`tests/vectors/` holds input frames (`*.gray16`, raw GRAY16_LE, frames one after the other) and `vectors.txt`, the expected output for each case. As with codec conformance streams, the expected values are MD5 checksums: one for each output frame and one for all output frames of a case, over the visible bytes of each row (no row padding). A numpy reference model of each element computes the expected values (`tests/vectors/make_vectors.py`); it does not use the C code. All builds (x86-64, aarch64, NEON, `SIMD=0`) must give the same bytes.
 
 Vectors: all 65536 input values, a ramp with an odd width, 12-bit sensor noise, a 160x120 14-bit thermal-like frame, a narrow bit band, a flat frame, edge values, a checkerboard, and a four-frame sequence for `minmax-every-n`. Cases: 20 element configurations for each vector, 180 in total.
+
+Three tests use the vectors:
+
+- GstHarness (`make check`): all cases, MD5 of each frame. Input rows have different strides and padding.
+- `videocodectestsink` from gst-plugins-bad (`make check`): the MD5 of all frames of a case, as for codec conformance tests. This sink takes YUV formats only. The test reads the output bytes as Y42B with a width of R/2, where R is the row size in bytes. When R is a multiple of 16, Y42B has no row padding and the sink hashes all output bytes in order. The test uses the cases with such row sizes (112 of 180).
+- validateflow from gst-devtools (`make test-validate`): `tests/validate/VECTOR.validatetest` sends a vector through all cases (`tee`) and records the events and buffers on the source pad of each element: caps, segment, timestamps, flags, metas and the MD5 of each buffer. `tests/validate/VECTOR/flow-expectations/` holds the expected records. validateflow takes the checksum of the whole buffer, so the tests use only the cases with no row padding (rows of a multiple of 4 bytes). `make_vectors.py --check` compares each buffer checksum in these files with the reference model.
+
+Ubuntu 24.04 has no package for gst-devtools. To build `gst-validate-1.0` (about 10 seconds) and run the validateflow tests:
+
+```bash
+sudo apt-get install meson ninja-build libjson-glib-dev
+bash tests/build_devtools.sh ~/gst-devtools
+GST_DEVTOOLS=~/gst-devtools make test-validate
+```
+
+`tests/build_devtools.sh` builds gst-devtools 1.24.2, the version of GStreamer in Ubuntu 24.04. For another GStreamer version, set `DEVTOOLS_VERSION` and `DEVTOOLS_SHA256`.
 
 To add a vector or a case, edit `make_vectors.py`, then run:
 
 ```bash
 python3 tests/vectors/make_vectors.py
+GST_DEVTOOLS=~/gst-devtools make validate-expectations
 ```
+
+The first command writes the vectors, `vectors.txt` and the `.validatetest` files. The second command writes the validateflow expectation files and compares their checksums with the reference model. Examine the changes in the expectation files before you commit them.
 
 ## Benchmarks
 
@@ -270,6 +292,9 @@ If NEON is unavailable, the plugin falls back to scalar paths automatically.
 |-- tests/
 |   |-- check/            # GstCheck kernel, element, caps and vector tests
 |   |-- vectors/          # test vectors and their reference model
+|   |-- validate/         # validateflow tests and expectation files
+|   |-- validate.sh       # run the validateflow tests
+|   |-- build_devtools.sh # build gst-validate-1.0 from source
 |   |-- smoke.sh
 |   `-- functional.sh
 `-- bench/                # kernel and element benchmarks

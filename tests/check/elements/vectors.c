@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 /*
  * Test vectors: run every case of tests/vectors/vectors.txt and compare
- * the MD5 of the visible bytes of each output frame with the expected
- * value from the reference model (tests/vectors/make_vectors.py).
+ * the output with the expected MD5 values from the reference model
+ * (tests/vectors/make_vectors.py).
+ *
+ * test_harness: MD5 of the visible bytes of each output frame (GstHarness).
+ * test_videocodectestsink: MD5 of all output frames, computed by the
+ *   videocodectestsink element (gst-plugins-bad).
+ *
  * VECTORS_DIR overrides the directory (default tests/vectors).
+ * GRAY16_REQUIRE_TOOLS=1 makes a missing videocodectestsink a failure.
  */
 
 #include "common.h"
@@ -12,6 +18,16 @@ typedef struct {
   gint width, height, frames;
   guint16 *px;                  /* host byte order */
 } Vector;
+
+typedef struct {
+  gchar *vector, *launch, *format, *all_md5;
+  gchar **frame_md5;
+} Case;
+
+typedef struct {
+  GHashTable *vectors;          /* name -> Vector */
+  GPtrArray *cases;             /* Case */
+} Manifest;
 
 static const gchar *
 vectors_dir (void)
@@ -62,15 +78,81 @@ free_vector (gpointer p)
   g_free (v);
 }
 
+static void
+free_case (gpointer p)
+{
+  Case *c = p;
+  g_free (c->vector);
+  g_free (c->launch);
+  g_free (c->format);
+  g_free (c->all_md5);
+  g_strfreev (c->frame_md5);
+  g_free (c);
+}
+
+static Manifest *
+load_manifest (void)
+{
+  Manifest *m = g_new0 (Manifest, 1);
+  gchar *path = g_strdup_printf ("%s/vectors.txt", vectors_dir ());
+  gchar *text = NULL;
+  gchar **lines;
+
+  m->vectors = g_hash_table_new_full (g_str_hash, g_str_equal, g_free,
+      free_vector);
+  m->cases = g_ptr_array_new_with_free_func (free_case);
+  fail_unless (g_file_get_contents (path, &text, NULL, NULL), "cannot read %s",
+      path);
+  lines = g_strsplit (text, "\n", -1);
+  for (guint i = 0; lines[i]; i++) {
+    if (g_str_has_prefix (lines[i], "vector ")) {
+      gchar **f = g_strsplit (lines[i], " ", -1);
+      fail_unless_equals_int (g_strv_length (f), 6);
+      g_hash_table_insert (m->vectors, g_strdup (f[1]), load_vector (f));
+      g_strfreev (f);
+    } else if (g_str_has_prefix (lines[i], "case ")) {
+      /* case VECTOR | LAUNCH | FORMAT | MD5,MD5,... | MD5 */
+      gchar **f = g_strsplit (lines[i] + 5, "|", -1);
+      Case *c = g_new0 (Case, 1);
+      const Vector *v;
+
+      fail_unless_equals_int (g_strv_length (f), 5);
+      for (guint k = 0; k < 5; k++)
+        g_strstrip (f[k]);
+      c->vector = g_strdup (f[0]);
+      c->launch = g_strdup (f[1]);
+      c->format = g_strdup (f[2]);
+      c->frame_md5 = g_strsplit (f[3], ",", -1);
+      c->all_md5 = g_strdup (f[4]);
+      v = g_hash_table_lookup (m->vectors, c->vector);
+      fail_unless (v != NULL, "unknown vector %s", c->vector);
+      fail_unless_equals_int (g_strv_length (c->frame_md5), v->frames);
+      g_ptr_array_add (m->cases, c);
+      g_strfreev (f);
+    }
+  }
+  fail_unless (m->cases->len > 0, "no cases in %s", path);
+  g_strfreev (lines);
+  g_free (text);
+  g_free (path);
+  return m;
+}
+
+static void
+free_manifest (Manifest * m)
+{
+  g_ptr_array_unref (m->cases);
+  g_hash_table_unref (m->vectors);
+  g_free (m);
+}
+
 /* Run one case; append a line to "errors" for each frame that differs */
 static void
-run_case (const Vector * v, const gchar * name, const gchar * launch,
-    const gchar * format, gchar ** want, guint variant, GString * errors)
+run_harness (const Vector * v, const Case * c, guint variant, GString * errors)
 {
-  GstHarness *h = harness_new (launch, v->width, v->height, format);
+  GstHarness *h = harness_new (c->launch, v->width, v->height, c->format);
   const gsize frame_px = (gsize) v->width * v->height;
 
-  fail_unless_equals_int (g_strv_length (want), v->frames);
   for (gint f = 0; f < v->frames; f++) {
     GstVideoFrame frame;
     GChecksum *ck = g_checksum_new (G_CHECKSUM_MD5);
@@ -81,59 +163,135 @@ run_case (const Vector * v, const gchar * name, const gchar * launch,
     bpp = GST_VIDEO_FORMAT_INFO_PSTRIDE (frame.info.finfo, 0);
     for (gint y = 0; y < v->height; y++)
       g_checksum_update (ck, frame_row (&frame, y), (gssize) v->width * bpp);
-    if (strcmp (g_checksum_get_string (ck), want[f]) != 0)
+    if (strcmp (g_checksum_get_string (ck), c->frame_md5[f]) != 0)
       g_string_append_printf (errors, "%s | %s | %s | frame %d: got %s want %s\n",
-          name, launch, format, f, g_checksum_get_string (ck), want[f]);
+          c->vector, c->launch, c->format, f, g_checksum_get_string (ck),
+          c->frame_md5[f]);
     g_checksum_free (ck);
     unmap_frame (&frame);
   }
   gst_harness_teardown (h);
 }
 
-GST_START_TEST (test_vectors)
+GST_START_TEST (test_harness)
 {
-  gchar *path = g_strdup_printf ("%s/vectors.txt", vectors_dir ());
-  gchar *text = NULL;
-  gchar **lines;
-  GHashTable *vectors = g_hash_table_new_full (g_str_hash, g_str_equal, g_free,
-      free_vector);
+  Manifest *m = load_manifest ();
   GString *errors = g_string_new (NULL);
-  guint cases = 0;
 
-  fail_unless (g_file_get_contents (path, &text, NULL, NULL), "cannot read %s",
-      path);
-  lines = g_strsplit (text, "\n", -1);
-  for (guint i = 0; lines[i]; i++) {
-    if (g_str_has_prefix (lines[i], "vector ")) {
-      gchar **f = g_strsplit (lines[i], " ", -1);
-      fail_unless_equals_int (g_strv_length (f), 6);
-      g_hash_table_insert (vectors, g_strdup (f[1]), load_vector (f));
-      g_strfreev (f);
-    } else if (g_str_has_prefix (lines[i], "case ")) {
-      /* case VECTOR | LAUNCH | FORMAT | MD5,MD5,... */
-      gchar **f = g_strsplit (lines[i] + 5, "|", -1);
-      fail_unless_equals_int (g_strv_length (f), 4);
-      for (guint k = 0; k < 4; k++)
-        g_strstrip (f[k]);
-      const Vector *v = g_hash_table_lookup (vectors, f[0]);
-      fail_unless (v != NULL, "unknown vector %s", f[0]);
-      gchar **want = g_strsplit (f[3], ",", -1);
-      run_case (v, f[0], f[1], f[2], want, cases, errors);
-      g_strfreev (want);
-      g_strfreev (f);
-      cases++;
-    }
+  for (guint i = 0; i < m->cases->len; i++) {
+    const Case *c = g_ptr_array_index (m->cases, i);
+    run_harness (g_hash_table_lookup (m->vectors, c->vector), c, i, errors);
   }
-  GST_INFO ("%u cases", cases);
-  fail_unless (cases > 0, "no cases in %s", path);
+  GST_INFO ("%u cases", m->cases->len);
   fail_unless (errors->len == 0, "frames differ from the reference:\n%s",
       errors->str);
 
   g_string_free (errors, TRUE);
-  g_hash_table_unref (vectors);
-  g_strfreev (lines);
-  g_free (text);
-  g_free (path);
+  free_manifest (m);
+}
+
+GST_END_TEST;
+
+/* Play the pipeline to EOS; return the checksum of the
+ * "conformance/checksum" message of videocodectestsink */
+static gchar *
+run_pipeline (const gchar * desc)
+{
+  GError *err = NULL;
+  GstElement *p = gst_parse_launch (desc, &err);
+  GstBus *bus;
+  gchar *sum = NULL;
+  gboolean done = FALSE;
+
+  fail_unless (p != NULL, "%s: %s", desc, err ? err->message : "");
+  bus = gst_element_get_bus (p);
+  fail_if (gst_element_set_state (p, GST_STATE_PLAYING) ==
+      GST_STATE_CHANGE_FAILURE, "cannot play %s", desc);
+  while (!done) {
+    GstMessage *msg = gst_bus_timed_pop_filtered (bus, 30 * GST_SECOND,
+        GST_MESSAGE_ELEMENT | GST_MESSAGE_EOS | GST_MESSAGE_ERROR);
+    const GstStructure *s;
+
+    fail_unless (msg != NULL, "timeout: %s", desc);
+    switch (GST_MESSAGE_TYPE (msg)) {
+      case GST_MESSAGE_ELEMENT:
+        s = gst_message_get_structure (msg);
+        if (gst_structure_has_name (s, "conformance/checksum")) {
+          fail_unless_equals_string (gst_structure_get_string (s,
+                  "checksum-type"), "MD5");
+          g_free (sum);
+          sum = g_strdup (gst_structure_get_string (s, "checksum"));
+        }
+        break;
+      case GST_MESSAGE_ERROR:
+        gst_message_parse_error (msg, &err, NULL);
+        fail ("%s: %s", desc, err->message);
+        break;
+      default:
+        done = TRUE;
+        break;
+    }
+    gst_message_unref (msg);
+  }
+  fail_unless (sum != NULL, "no checksum message: %s", desc);
+  gst_element_set_state (p, GST_STATE_NULL);
+  gst_object_unref (bus);
+  gst_object_unref (p);
+  return sum;
+}
+
+GST_START_TEST (test_videocodectestsink)
+{
+  GstElementFactory *factory = gst_element_factory_find ("videocodectestsink");
+  Manifest *m;
+  GString *errors;
+  guint run = 0;
+
+  if (factory == NULL) {
+    fail_if (g_strcmp0 (g_getenv ("GRAY16_REQUIRE_TOOLS"), "1") == 0,
+        "videocodectestsink not found (gst-plugins-bad)");
+    g_print ("SKIP: videocodectestsink not found (gst-plugins-bad)\n");
+    return;
+  }
+  gst_object_unref (factory);
+
+  m = load_manifest ();
+  errors = g_string_new (NULL);
+  for (guint i = 0; i < m->cases->len; i++) {
+    const Case *c = g_ptr_array_index (m->cases, i);
+    const Vector *v = g_hash_table_lookup (m->vectors, c->vector);
+    const GstVideoFormatInfo *finfo =
+        gst_video_format_get_info (gst_video_format_from_string (c->format));
+    const gint row = v->width * GST_VIDEO_FORMAT_INFO_PSTRIDE (finfo, 0);
+    gchar *desc, *sum;
+
+    /* videocodectestsink takes YUV formats only, so the output bytes are
+     * read as Y42B with a width of row / 2. Y42B has no row padding when
+     * row is a multiple of 16. Then the sink hashes all bytes in order. */
+    if (row % 16 != 0)
+      continue;
+    desc = g_strdup_printf ("filesrc location=\"%s/%s.gray16\" ! "
+        "rawvideoparse format=gray16-le width=%d height=%d "
+        "plane-strides=<%d> framerate=30/1 ! %s ! video/x-raw,format=%s ! "
+        "rawvideoparse use-sink-caps=false format=y42b width=%d height=%d "
+        "framerate=30/1 ! videocodectestsink sync=false", vectors_dir (),
+        c->vector, v->width, v->height, 2 * v->width, c->launch, c->format,
+        row / 2, v->height);
+    sum = run_pipeline (desc);
+    if (strcmp (sum, c->all_md5) != 0)
+      g_string_append_printf (errors, "%s | %s | %s: got %s want %s\n",
+          c->vector, c->launch, c->format, sum, c->all_md5);
+    g_free (sum);
+    g_free (desc);
+    run++;
+  }
+  GST_INFO ("%u of %u cases", run, m->cases->len);
+  fail_unless (run > 0, "no case with a row size that is a multiple of 16");
+  fail_unless (errors->len == 0, "streams differ from the reference:\n%s",
+      errors->str);
+
+  g_string_free (errors, TRUE);
+  free_manifest (m);
 }
 
 GST_END_TEST;
@@ -146,7 +304,8 @@ vectors_suite (void)
 
   suite_add_tcase (s, tc);
   tcase_set_timeout (tc, 300);
-  tcase_add_test (tc, test_vectors);
+  tcase_add_test (tc, test_harness);
+  tcase_add_test (tc, test_videocodectestsink);
   return s;
 }
 

@@ -1,0 +1,8 @@
+event stream-start: GstEventStreamStart, flags=(GstStreamFlags)GST_STREAM_FLAG_NONE, group-id=(uint)1;
+event caps: video/x-raw, format=(string)RGBx, framerate=(fraction)30/1, height=(int)8, interlace-mode=(string)progressive, pixel-aspect-ratio=(fraction)1/1, width=(int)32;
+event segment: format=TIME, start=0:00:00.000000000, offset=0:00:00.000000000, stop=none, time=0:00:00.000000000, base=0:00:00.000000000, position=0:00:00.000000000
+buffer: checksum=fcd242625e62c0e699c7993e6df1cfda, dts=0:00:00.000000000, pts=0:00:00.000000000, dur=0:00:00.033333333, flags=discont, meta=GstVideoMeta
+buffer: checksum=d54c78490aebda64a9190744e42ce8e2, dts=0:00:00.033333333, pts=0:00:00.033333333, dur=0:00:00.033333333, meta=GstVideoMeta
+buffer: checksum=ff5f783dc68f2aa69a18e2f5f4759fc2, dts=0:00:00.066666666, pts=0:00:00.066666666, dur=0:00:00.033333333, meta=GstVideoMeta
+buffer: checksum=52ffd9d1ec85573cb54eb9eb8ed3b078, dts=0:00:00.099999999, pts=0:00:00.099999999, dur=0:00:00.033333333, meta=GstVideoMeta
+event eos: (no structure)

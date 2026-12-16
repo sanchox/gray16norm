@@ -27,6 +27,7 @@ jobs:
             sanitize: true
     env:
       SIMD: ${{ matrix.simd }}
+      GRAY16_REQUIRE_TOOLS: 1
     steps:
       - uses: actions/checkout@v5
 
@@ -37,6 +38,8 @@ jobs:
             build-essential pkg-config \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             gstreamer1.0-tools gstreamer1.0-plugins-base \
+            gstreamer1.0-plugins-bad \
+            meson ninja-build libjson-glib-dev \
             python3-numpy python3-matplotlib
 
       - name: Build
@@ -59,6 +62,19 @@ jobs:
       - name: Pipeline tests
         if: ${{ !matrix.sanitize }}
         run: make test-smoke test-functional
+
+      - name: validateflow tests
+        if: ${{ !matrix.sanitize }}
+        run: |
+          bash tests/build_devtools.sh "$RUNNER_TEMP/gst-devtools"
+          GST_DEVTOOLS="$RUNNER_TEMP/gst-devtools" make test-validate
+
+      - name: Upload validateflow logs
+        if: ${{ failure() && !matrix.sanitize }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: validate-logs-${{ matrix.runner }}-simd${{ matrix.simd }}
+          path: tests/validate/logs/
 
       - name: Python and build system tests
         if: ${{ !matrix.sanitize && matrix.simd == 1 }}
@@ -104,6 +120,8 @@ jobs:
   coverage:
     name: coverage
     runs-on: ubuntu-24.04
+    env:
+      GRAY16_REQUIRE_TOOLS: 1
     steps:
       - uses: actions/checkout@v5
 
@@ -114,6 +132,7 @@ jobs:
             build-essential pkg-config \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             gstreamer1.0-tools gstreamer1.0-plugins-base \
+            gstreamer1.0-plugins-bad \
             python3-numpy python3-matplotlib gcovr
 
       - name: Coverage
