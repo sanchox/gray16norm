@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 /*
  * GstGray16Filter: base class of the elements. It negotiates GRAY16_LE input
- * and the output formats of the subclass, in system memory and in linear
- * DMABuf memory (memory:DMABuf, format=DMA_DRM), and allocates the output
- * buffers: from the downstream pool, or from a DMA heap.
+ * (system memory, or linear DMABufs in memory:DMABuf caps) and the output
+ * formats of the subclass, and allocates the output buffers from the
+ * downstream pool or allocator.
  */
 
 #ifndef GST_GRAY16_FILTER_H
@@ -22,9 +22,6 @@ G_BEGIN_DECLS
 
 typedef struct _GstGray16Filter {
   GstVideoFilter parent;
-
-  /* DMA heap device for output buffers; NULL: system memory */
-  gchar *dma_heap;
 } GstGray16Filter;
 
 typedef struct _GstGray16FilterClass {

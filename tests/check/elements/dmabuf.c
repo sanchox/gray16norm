@@ -5,12 +5,11 @@
  * Fake DMABufs: memfd files in GstDmaBufAllocator memory. GStreamer handles
  * them as DMABufs (the CPU access is mmap), so these tests run everywhere.
  *
- * Real DMABufs: the DMA heap /dev/dma_heap/system (dma-heap property), and
- * pipelines with the kernel modules vivid (camera), vicodec (V4L2 encoder,
- * v4l2fwhtenc) and vkms (display, kmssink). Frame copies show in the
- * GST_PERFORMANCE log: "slow copy" from V4L2 buffer pools, "frame copy"
- * from kmssink. These tests are skipped when
- * the devices are missing; GRAY16_REQUIRE_DMABUF=1 makes this a failure.
+ * Real DMABufs: pipelines with the kernel modules vivid (camera), vicodec
+ * (V4L2 encoder, v4l2fwhtenc) and vkms (display, kmssink). Frame copies
+ * show in the GST_PERFORMANCE log: "slow copy" from V4L2 buffer pools,
+ * "frame copy" from kmssink. These tests are skipped when the devices are
+ * missing; GRAY16_REQUIRE_DMABUF=1 makes this a failure.
  */
 
 #define _GNU_SOURCE
@@ -24,7 +23,6 @@
 #define W 33
 #define H 7
 #define STRIDE 80
-#define HEAP "/dev/dma_heap/system"
 
 /* --- fake DMABuf allocator --- */
 
@@ -256,9 +254,13 @@ dma_caps (const gchar * drm, gint width, gint height)
 static gchar *
 drm_format (const gchar * format)
 {
+#if GST_CHECK_VERSION (1, 24, 0)
   guint32 fourcc = gst_video_dma_drm_fourcc_from_format
       (gst_video_format_from_string (format));
   return fourcc ? gst_video_dma_drm_fourcc_to_string (fourcc, 0) : NULL;
+#else
+  return NULL;
+#endif
 }
 
 /* Output of the case for the test frame, in system memory */
@@ -426,7 +428,8 @@ GST_START_TEST (test_downstream_pool)
     g_free (want);
     gst_buffer_unref (out);
     gst_harness_teardown (h);
-    gst_clear_object (&proposed_pool);
+    gst_object_unref (proposed_pool);
+    proposed_pool = NULL;
     g_free (in_caps);
     g_free (out_caps);
   }
@@ -459,7 +462,8 @@ GST_START_TEST (test_downstream_pool_changes_config)
     g_free (want);
     gst_buffer_unref (out);
     gst_harness_teardown (h);
-    gst_clear_object (&proposed_pool);
+    gst_object_unref (proposed_pool);
+    proposed_pool = NULL;
     g_free (in_caps);
     g_free (out_caps);
   }
@@ -487,103 +491,25 @@ transform_caps (GstElement * e, GstPadDirection dir, const gchar * caps_str)
   return out;
 }
 
-/* memory:DMABuf output caps only with the dma-heap property, and only
- * for formats with a DRM fourcc */
-GST_START_TEST (test_dma_drm_output_caps)
+/* The output is in system-memory caps; downstream gives the memory */
+GST_START_TEST (test_no_dma_output_caps)
 {
   for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
     const Case *c = &cases[i];
     GstElement *e = gst_element_factory_make (c->factory, NULL);
     gchar *in_caps = sysmem_caps ("GRAY16_LE", W, H);
-    gchar *drm = drm_format (c->format);
-    GstCaps *out;
+    GstCaps *out = transform_caps (e, GST_PAD_SINK, in_caps);
+    GstPad *src = gst_element_get_static_pad (e, "src");
+    GstCaps *tmpl = gst_pad_get_pad_template_caps (src);
 
-    out = transform_caps (e, GST_PAD_SINK, in_caps);
-    fail_if (has_dmabuf_structure (out), "%s: DMABuf caps without a heap",
-        c->factory);
+    fail_if (has_dmabuf_structure (out), "%" GST_PTR_FORMAT, out);
+    fail_if (has_dmabuf_structure (tmpl), "%" GST_PTR_FORMAT, tmpl);
+    gst_caps_unref (tmpl);
+    gst_object_unref (src);
     gst_caps_unref (out);
-
-    g_object_set (e, "dma-heap", HEAP, NULL);
-    out = transform_caps (e, GST_PAD_SINK, in_caps);
-    if (drm != NULL) {
-      gchar *s = dma_caps (drm, W, H);
-      GstCaps *want = gst_caps_from_string (s);
-      fail_unless (gst_caps_can_intersect (out, want), "%s %s: %"
-          GST_PTR_FORMAT, c->factory, c->format, out);
-      gst_caps_unref (want);
-      g_free (s);
-    }
-    gst_caps_unref (out);
-
-    /* back to system memory */
-    g_object_set (e, "dma-heap", "", NULL);
-    out = transform_caps (e, GST_PAD_SINK, in_caps);
-    fail_if (has_dmabuf_structure (out));
-    gst_caps_unref (out);
-
-    g_free (drm);
     g_free (in_caps);
     gst_object_unref (e);
   }
-}
-
-GST_END_TEST;
-
-/* Negotiation of memory:DMABuf output caps. Downstream proposes a DMABuf
- * allocator, so the heap is not used. */
-GST_START_TEST (test_dma_drm_output)
-{
-  guint run = 0;
-
-  for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
-    const Case *c = &cases[i];
-    gchar *drm = drm_format (c->format);
-    gchar *in_caps, *out_caps, *launch, *want, *got;
-    GstHarness *h;
-    GstBuffer *in, *out;
-    GstCaps *caps;
-    GstAllocator *a;
-
-    if (drm == NULL)
-      continue;
-    in_caps = sysmem_caps ("GRAY16_LE", W, H);
-    out_caps = dma_caps (drm, W, H);
-    in = input_buffer ();
-    want = reference_md5 (c, in);
-
-    /* no dma-heap: no DMABuf output caps */
-    h = harness_caps (c->factory, in_caps, out_caps);
-    fail_unless_equals_int (gst_harness_push (h, gst_buffer_ref (in)),
-        GST_FLOW_NOT_NEGOTIATED);
-    gst_harness_teardown (h);
-
-    launch = g_strdup_printf ("%s dma-heap=/nonexistent/dma-heap",
-        c->factory);
-    h = harness_caps (launch, in_caps, out_caps);
-    a = fake_dma_allocator_new ();
-    gst_harness_set_propose_allocator (h, a, NULL);
-    out = gst_harness_push_and_pull (h, in);
-    fail_unless (out != NULL);
-    caps = gst_pad_get_current_caps (h->sinkpad);
-    fail_unless (gst_video_is_dma_drm_caps (caps), "%" GST_PTR_FORMAT, caps);
-    gst_caps_unref (caps);
-    fail_unless (gst_is_dmabuf_memory (gst_buffer_peek_memory (out, 0)));
-    fail_unless (gst_buffer_get_video_meta (out) != NULL);
-    got = frame_md5 (out, c->format, W, H);
-    fail_unless_equals_string (got, want);
-
-    g_free (got);
-    g_free (want);
-    gst_buffer_unref (out);
-    gst_harness_teardown (h);
-    g_free (launch);
-    g_free (in_caps);
-    g_free (out_caps);
-    g_free (drm);
-    run++;
-  }
-  /* GStreamer 1.24 has DRM fourccs for the RGB formats */
-  fail_unless (run > 0);
 }
 
 GST_END_TEST;
@@ -635,111 +561,44 @@ GST_START_TEST (test_dma_drm_input)
 
 GST_END_TEST;
 
-/* The CPU cannot read or write tiled or compressed buffers */
+/* The CPU cannot read tiled or compressed buffers */
 GST_START_TEST (test_dma_drm_modifier_refused)
 {
-  GstElement *e = gst_element_factory_make ("gray16norm", NULL);
-  GstCaps *in = gst_caps_from_string ("video/x-raw,format=GRAY16_LE,"
-      "width=8,height=2,framerate=30/1");
-  GstCaps *linear = gst_caps_from_string ("video/x-raw(memory:DMABuf),"
-      "format=DMA_DRM,drm-format=XB24,width=8,height=2,framerate=30/1");
-  GstCaps *tiled = gst_caps_from_string ("video/x-raw(memory:DMABuf),"
-      "format=DMA_DRM,drm-format=XB24:0x0100000000000001,width=8,height=2,"
-      "framerate=30/1");
-  GstBaseTransformClass *klass = GST_BASE_TRANSFORM_GET_CLASS (e);
+  gchar *drm = drm_format ("GRAY16_LE");
+  GstElement *e;
+  GstCaps *out, *linear, *tiled;
+  gchar *s;
 
-  fail_unless (klass->set_caps (GST_BASE_TRANSFORM (e), in, linear));
-  fail_if (klass->set_caps (GST_BASE_TRANSFORM (e), in, tiled));
-  gst_caps_unref (in);
+  if (drm == NULL) {
+    g_print ("SKIP: no DRM fourcc for GRAY16_LE in %s\n",
+        gst_version_string ());
+    return;
+  }
+  e = gst_element_factory_make ("gray16norm", NULL);
+  out = gst_caps_from_string ("video/x-raw,format=GRAY8,width=8,height=2,"
+      "framerate=30/1");
+  s = dma_caps (drm, 8, 2);
+  linear = gst_caps_from_string (s);
+  g_free (s);
+  tiled = gst_caps_copy (linear);
+  s = g_strdup_printf ("%s:0x0100000000000001", drm);
+  gst_caps_set_simple (tiled, "drm-format", G_TYPE_STRING, s, NULL);
+  g_free (s);
+
+  fail_unless (GST_BASE_TRANSFORM_GET_CLASS (e)->set_caps (GST_BASE_TRANSFORM
+          (e), linear, out));
+  fail_if (GST_BASE_TRANSFORM_GET_CLASS (e)->set_caps (GST_BASE_TRANSFORM (e),
+          tiled, out));
+  gst_caps_unref (out);
   gst_caps_unref (linear);
   gst_caps_unref (tiled);
   gst_object_unref (e);
-}
-
-GST_END_TEST;
-
-/* A dma-heap that cannot be opened: an error, not system memory */
-GST_START_TEST (test_dma_heap_error)
-{
-  gchar *in_caps = sysmem_caps ("GRAY16_LE", W, H);
-  gchar *out_caps = sysmem_caps ("GRAY8", W, H);
-  GstHarness *h = harness_caps ("gray16norm dma-heap=/nonexistent/dma-heap",
-      in_caps, out_caps);
-  GstElement *e = gst_harness_find_element (h, "gray16norm");
-  GstBus *bus = gst_bus_new ();
-  GstMessage *msg;
-  GError *err = NULL;
-  gchar *debug = NULL;
-
-  gst_element_set_bus (e, bus);
-  fail_unless_equals_int (gst_harness_push (h, input_buffer ()),
-      GST_FLOW_NOT_NEGOTIATED);
-  msg = gst_bus_pop_filtered (bus, GST_MESSAGE_ERROR);
-  fail_unless (msg != NULL);
-  gst_message_parse_error (msg, &err, &debug);
-  fail_unless (strstr (debug, "/nonexistent/dma-heap") != NULL, "%s", debug);
-  g_error_free (err);
-  g_free (debug);
-  gst_message_unref (msg);
-  gst_element_set_bus (e, NULL);
-  gst_object_unref (bus);
-  gst_object_unref (e);
-  gst_harness_teardown (h);
-  g_free (in_caps);
-  g_free (out_caps);
+  g_free (drm);
 }
 
 GST_END_TEST;
 
 /* --- tests with real DMABufs --- */
-
-static gboolean
-heap_available (void)
-{
-  return access (HEAP, R_OK | W_OK) == 0;
-}
-
-/* DMABufs from the DMA heap: in system-memory caps when downstream
- * proposes no pool, and in memory:DMABuf caps */
-GST_START_TEST (test_dma_heap)
-{
-  if (!heap_available ()) {
-    skip_or_fail (HEAP " is not available");
-    return;
-  }
-  for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
-    const Case *c = &cases[i];
-    gchar *drm = drm_format (c->format);
-    gchar *launch = g_strdup_printf ("%s dma-heap=" HEAP, c->factory);
-    gchar *in_caps = sysmem_caps ("GRAY16_LE", W, H);
-    gchar *out_caps[2] = { sysmem_caps (c->format, W, H),
-      drm ? dma_caps (drm, W, H) : NULL
-    };
-
-    for (guint k = 0; k < 2 && out_caps[k] != NULL; k++) {
-      GstBuffer *in = input_buffer ();
-      gchar *want = reference_md5 (c, in);
-      GstHarness *h = harness_caps (launch, in_caps, out_caps[k]);
-      GstBuffer *out = gst_harness_push_and_pull (h, in);
-      gchar *got;
-
-      fail_unless (out != NULL, "%s", out_caps[k]);
-      fail_unless (gst_is_dmabuf_memory (gst_buffer_peek_memory (out, 0)));
-      got = frame_md5 (out, c->format, W, H);
-      fail_unless_equals_string (got, want);
-      g_free (got);
-      g_free (want);
-      gst_buffer_unref (out);
-      gst_harness_teardown (h);
-      g_free (out_caps[k]);
-    }
-    g_free (in_caps);
-    g_free (launch);
-    g_free (drm);
-  }
-}
-
-GST_END_TEST;
 
 /* Frame copies that elements report in the GST_PERFORMANCE category */
 static gint copies;
@@ -914,53 +773,33 @@ have_factory (const gchar * name)
   return f != NULL;
 }
 
-/* Camera (vivid) -> element -> V4L2 encoder (vicodec): no copies.
- * mmap and dmabuf: the element writes into the encoder buffers.
- * dmabuf-import: the element writes into DMABufs from the heap and the
- * encoder imports them. Without the heap, the encoder cannot import the
- * output: it copies it or fails. */
+/* Camera (vivid) -> element -> V4L2 encoder (vicodec): no copies. With
+ * io-mode mmap or dmabuf, the encoder proposes its buffer pool and the
+ * element writes into the encoder buffers. */
 GST_START_TEST (test_v4l2_camera_to_encoder)
 {
+  static const gchar *const io_modes[] = { "mmap", "dmabuf" };
   gchar *cam = v4l2_device ("vivid-000-vid-cap");
-  static const struct {
-    const gchar *io_mode;
-    gboolean heap;
-    gboolean zero_copy;
-    const gchar *pool;
-  } modes[] = {
-    {"mmap", FALSE, TRUE, "GstV4l2BufferPool"},
-    {"dmabuf", FALSE, TRUE, "GstV4l2BufferPool"},
-    {"dmabuf-import", TRUE, TRUE, "GstVideoBufferPool"},
-    {"dmabuf-import", FALSE, FALSE, "GstVideoBufferPool"},
-  };
 
-  if (cam == NULL || !have_factory ("v4l2fwhtenc") || !heap_available ()) {
-    skip_or_fail ("vivid, vicodec (v4l2fwhtenc) or " HEAP " not available");
+  if (cam == NULL || !have_factory ("v4l2fwhtenc")) {
+    skip_or_fail ("vivid or vicodec (v4l2fwhtenc) not available");
     g_free (cam);
     return;
   }
-  for (guint i = 0; i < G_N_ELEMENTS (modes); i++) {
+  for (guint i = 0; i < G_N_ELEMENTS (io_modes); i++) {
     Flow flow = {.format = "GRAY8",.width = 640,.height = 480 };
     gchar *desc = g_strdup_printf ("v4l2src device=%s io-mode=dmabuf "
         "num-buffers=8 ! video/x-raw,format=GRAY16_LE,width=640,height=480 "
-        "! gray16norm name=e %s ! video/x-raw,format=GRAY8 ! "
-        "v4l2fwhtenc output-io-mode=%s ! fakesink", cam,
-        modes[i].heap ? "dma-heap=" HEAP : "", modes[i].io_mode);
+        "! gray16norm name=e ! video/x-raw,format=GRAY8 ! "
+        "v4l2fwhtenc output-io-mode=%s ! fakesink", cam, io_modes[i]);
 
-    if (!modes[i].zero_copy) {
-      gboolean ok = play (desc, &flow);
-      fail_unless (!ok || g_atomic_int_get (&copies) > 0, "%s", desc);
-      clear_flow (&flow);
-      g_free (desc);
-      continue;
-    }
     fail_unless (play (desc, &flow), "%s", desc);
     fail_unless_equals_int (flow.in_buffers, 8);
     fail_unless_equals_int (flow.in_dmabuf, 8);
     fail_unless_equals_int (flow.out_buffers, 8);
-    fail_unless_equals_string (flow.out_pool_type, modes[i].pool);
+    fail_unless_equals_string (flow.out_pool_type, "GstV4l2BufferPool");
     fail_unless_equals_int (g_atomic_int_get (&copies), 0);
-    if (modes[i].heap) {
+    if (!strcmp (io_modes[i], "dmabuf")) {
       fail_unless_equals_int (flow.out_dmabuf, 8);
     }
     check_first_frame (&flow, "gray16norm");
@@ -1025,15 +864,12 @@ dmabuf_suite (void)
   tcase_add_test (fake, test_downstream_allocator);
   tcase_add_test (fake, test_downstream_pool);
   tcase_add_test (fake, test_downstream_pool_changes_config);
-  tcase_add_test (fake, test_dma_drm_output_caps);
-  tcase_add_test (fake, test_dma_drm_output);
+  tcase_add_test (fake, test_no_dma_output_caps);
   tcase_add_test (fake, test_dma_drm_input);
   tcase_add_test (fake, test_dma_drm_modifier_refused);
-  tcase_add_test (fake, test_dma_heap_error);
 
   suite_add_tcase (s, real);
   tcase_set_timeout (real, 120);
-  tcase_add_test (real, test_dma_heap);
   tcase_add_test (real, test_v4l2_camera_to_encoder);
   tcase_add_test (real, test_kmssink);
   return s;
