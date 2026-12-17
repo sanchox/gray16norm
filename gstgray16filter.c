@@ -3,166 +3,56 @@
  * GstGray16Filter: caps negotiation and output allocation of the elements.
  *
  * Memory:
- * - Input: system memory, or DMABuf memory in system-memory caps, or linear
- *   DMABufs in memory:DMABuf caps (format=DMA_DRM). The CPU maps the input;
- *   GstDmaBufAllocator synchronizes the CPU access (DMA_BUF_IOCTL_SYNC).
- * - Output: the buffers of the downstream pool, if downstream proposes one
- *   (for example kmssink, v4l2 elements, waylandsink). Else the allocator
- *   that downstream proposes. With the dma-heap property, DMABufs from a DMA
- *   heap when downstream proposes no pool (for example v4l2 elements with
- *   io-mode=dmabuf-import); this also enables memory:DMABuf output caps.
- * Only linear DMABufs (no DRM modifier) are negotiated: the CPU writes and
- * reads the pixels.
+ * - Input: system memory, DMABuf memory in system-memory caps (for example
+ *   v4l2src io-mode=dmabuf), and linear DMABufs in memory:DMABuf caps
+ *   (format=DMA_DRM, GStreamer 1.24 or later, formats with a DRM fourcc).
+ *   The CPU maps the input; GstDmaBufAllocator synchronizes the CPU access
+ *   (DMA_BUF_IOCTL_SYNC).
+ * - Output: system-memory caps. The element writes into the buffers of the
+ *   downstream pool (for example kmssink, v4l2 elements with io-mode mmap
+ *   or dmabuf, waylandsink), or into the memory of the allocator that
+ *   downstream proposes. The output is in DMABuf memory if downstream gives
+ *   DMABufs.
+ * Only linear DMABufs (no DRM modifier) are negotiated: the CPU reads the
+ * pixels.
  */
 
 #include "gstgray16filter.h"
 
-#include <gst/allocators/allocators.h>
-#include <errno.h>
-#include <fcntl.h>
 #include <string.h>
-#include <unistd.h>
 
-#if defined(__linux__) && defined(__has_include)
-#if __has_include(<linux/dma-heap.h>)
-#include <linux/dma-heap.h>
-#include <sys/ioctl.h>
-#define HAVE_DMA_HEAP 1
-#endif
-#endif
+#define FEATURE_DMABUF "memory:DMABuf"
+#define HAVE_DMA_DRM GST_CHECK_VERSION (1, 24, 0)
 
 GST_DEBUG_CATEGORY_STATIC (gst_gray16_filter_debug);
 #define GST_CAT_DEFAULT gst_gray16_filter_debug
 
-enum {
-  PROP_0,
-  PROP_DMA_HEAP,
-};
-
 G_DEFINE_ABSTRACT_TYPE (GstGray16Filter, gst_gray16_filter,
     GST_TYPE_VIDEO_FILTER);
 
-/* --- DMA heap allocator --- */
-
-typedef struct {
-  GstDmaBufAllocator parent;
-  gint fd;
-} Gray16HeapAllocator;
-
-typedef struct {
-  GstDmaBufAllocatorClass parent_class;
-} Gray16HeapAllocatorClass;
-
-GType gray16_heap_allocator_get_type (void);
-G_DEFINE_TYPE (Gray16HeapAllocator, gray16_heap_allocator,
-    GST_TYPE_DMABUF_ALLOCATOR);
-
-static GstMemory *
-gray16_heap_alloc (GstAllocator * allocator, gsize size,
-    GstAllocationParams * params)
-{
-#ifdef HAVE_DMA_HEAP
-  Gray16HeapAllocator *self = (Gray16HeapAllocator *) allocator;
-  const gsize total = size + params->prefix + params->padding;
-  struct dma_heap_allocation_data data;
-  GstMemory *mem;
-
-  memset (&data, 0, sizeof (data));
-  data.len = total;
-  data.fd_flags = O_RDWR | O_CLOEXEC;
-  if (ioctl (self->fd, DMA_HEAP_IOCTL_ALLOC, &data) < 0) {
-    GST_WARNING_OBJECT (allocator, "cannot allocate %" G_GSIZE_FORMAT
-        " bytes: %s", total, g_strerror (errno));
-    return NULL;
-  }
-  /* The DMA heap gives page-aligned buffers */
-  mem = gst_fd_allocator_alloc (allocator, (gint) data.fd, total,
-      GST_FD_MEMORY_FLAG_KEEP_MAPPED);
-  if (mem != NULL)
-    gst_memory_resize (mem, params->prefix, size);
-  return mem;
-#else
-  return NULL;
-#endif
-}
-
-static void
-gray16_heap_allocator_finalize (GObject * object)
-{
-  Gray16HeapAllocator *self = (Gray16HeapAllocator *) object;
-
-  if (self->fd >= 0)
-    close (self->fd);
-  G_OBJECT_CLASS (gray16_heap_allocator_parent_class)->finalize (object);
-}
-
-static void
-gray16_heap_allocator_class_init (Gray16HeapAllocatorClass * klass)
-{
-  G_OBJECT_CLASS (klass)->finalize = gray16_heap_allocator_finalize;
-  GST_ALLOCATOR_CLASS (klass)->alloc = gray16_heap_alloc;
-}
-
-static void
-gray16_heap_allocator_init (Gray16HeapAllocator * self)
-{
-  self->fd = -1;
-}
-
-/* Allocator for the DMA heap device at path; NULL and error on failure */
-static GstAllocator *
-gray16_heap_allocator_new (const gchar * path, gchar ** error)
-{
-#ifdef HAVE_DMA_HEAP
-  Gray16HeapAllocator *self;
-  gint fd = open (path, O_RDWR | O_CLOEXEC);
-
-  if (fd < 0) {
-    *error = g_strdup (g_strerror (errno));
-    return NULL;
-  }
-  self = g_object_new (gray16_heap_allocator_get_type (), NULL);
-  gst_object_ref_sink (self);
-  self->fd = fd;
-  return GST_ALLOCATOR (self);
-#else
-  *error = g_strdup ("DMA heaps are not supported on this system");
-  return NULL;
-#endif
-}
-
-/* An allocator that can allocate new DMABufs */
-static gboolean
-allocates_dmabuf (GstAllocator * allocator)
-{
-  return allocator != NULL && GST_IS_DMABUF_ALLOCATOR (allocator)
-      && GST_ALLOCATOR_GET_CLASS (allocator)->alloc != NULL;
-}
+static const gchar *const sink_formats[] = { "GRAY16_LE" };
 
 /* --- caps --- */
 
 /* Video info of caps; for linear DMA_DRM caps, the info of the equivalent
- * format. dma (if not NULL) tells if the caps are DMA_DRM caps. */
+ * format */
 static gboolean
-video_info_from_caps (GstVideoInfo * info, const GstCaps * caps,
-    gboolean * dma)
+video_info_from_caps (GstVideoInfo * info, const GstCaps * caps)
 {
-  if (dma)
-    *dma = FALSE;
+#if HAVE_DMA_DRM
   if (gst_video_is_dma_drm_caps (caps)) {
     GstVideoInfoDmaDrm drm;
 
-    /* the CPU accesses the pixels: only linear buffers (modifier 0) */
-    if (!gst_video_info_dma_drm_from_caps (&drm, caps)
-        || drm.drm_modifier != 0
-        || !gst_video_info_dma_drm_to_video_info (&drm, info))
-      return FALSE;
-    if (dma)
-      *dma = TRUE;
-    return TRUE;
+    /* the CPU reads the pixels: only linear buffers (modifier 0) */
+    return gst_video_info_dma_drm_from_caps (&drm, caps)
+        && drm.drm_modifier == 0
+        && gst_video_info_dma_drm_to_video_info (&drm, info);
   }
   return gst_video_info_from_caps (info, caps)
       && GST_VIDEO_INFO_FORMAT (info) != GST_VIDEO_FORMAT_DMA_DRM;
+#else
+  return gst_video_info_from_caps (info, caps);
+#endif
 }
 
 /* DRM format string of a linear buffer, or NULL if this GStreamer version
@@ -170,89 +60,15 @@ video_info_from_caps (GstVideoInfo * info, const GstCaps * caps,
 static gchar *
 drm_format (const gchar * format)
 {
+#if HAVE_DMA_DRM
   const guint32 fourcc =
       gst_video_dma_drm_fourcc_from_format (gst_video_format_from_string
       (format));
 
   return fourcc ? gst_video_dma_drm_fourcc_to_string (fourcc, 0) : NULL;
-}
-
-static void
-append_string (GValue * list, const gchar * s)
-{
-  GValue v = G_VALUE_INIT;
-
-  g_value_init (&v, G_TYPE_STRING);
-  g_value_set_string (&v, s);
-  gst_value_list_append_and_take_value (list, &v);
-}
-
-/* Template caps: the formats in system memory, and in DMABuf memory for the
- * formats that have a DRM fourcc */
-static GstCaps *
-template_caps (const gchar * const *formats, guint n)
-{
-  GstCaps *caps = gst_caps_new_empty ();
-  GValue list = G_VALUE_INIT, drm_list = G_VALUE_INIT;
-  GstStructure *s;
-
-  gst_value_list_init (&list, n);
-  gst_value_list_init (&drm_list, n);
-  for (guint i = 0; i < n; i++) {
-    gchar *drm = drm_format (formats[i]);
-
-    append_string (&list, formats[i]);
-    if (drm != NULL)
-      append_string (&drm_list, drm);
-    g_free (drm);
-  }
-
-  s = gst_structure_new_empty ("video/x-raw");
-  if (n == 1)
-    gst_structure_set (s, "format", G_TYPE_STRING, formats[0], NULL);
-  else
-    gst_structure_set_value (s, "format", &list);
-  gst_caps_append_structure (caps, s);
-
-  if (gst_value_list_get_size (&drm_list) > 0) {
-    s = gst_structure_new ("video/x-raw", "format", G_TYPE_STRING, "DMA_DRM",
-        NULL);
-    if (gst_value_list_get_size (&drm_list) == 1)
-      gst_structure_set_value (s, "drm-format",
-          gst_value_list_get_value (&drm_list, 0));
-    else
-      gst_structure_set_value (s, "drm-format", &drm_list);
-    gst_caps_append_structure_full (caps, s,
-        gst_caps_features_new (GST_CAPS_FEATURE_MEMORY_DMABUF, NULL));
-  }
-
-  g_value_unset (&list);
-  g_value_unset (&drm_list);
-  return caps;
-}
-
-void
-gst_gray16_filter_class_set_formats (GstGray16FilterClass * klass,
-    const gchar * const *src_formats, guint n_src_formats,
-    gboolean drop_colorimetry)
-{
-  static const gchar *const sink_formats[] = { "GRAY16_LE" };
-  GstElementClass *element_class = GST_ELEMENT_CLASS (klass);
-  GstCaps *caps;
-
-  klass->src_formats = src_formats;
-  klass->n_src_formats = n_src_formats;
-  klass->drop_colorimetry = drop_colorimetry;
-
-  caps = template_caps (sink_formats, 1);
-  gst_element_class_add_pad_template (element_class,
-      gst_pad_template_new ("sink", GST_PAD_SINK, GST_PAD_ALWAYS, caps));
-  gst_caps_unref (caps);
-
-  caps = template_caps (src_formats, n_src_formats);
-  gst_element_class_add_pad_template (element_class,
-      gst_pad_template_new ("src", GST_PAD_SRC, GST_PAD_ALWAYS, caps));
-  gst_caps_unref (caps);
+#else
+  return NULL;
+#endif
 }
 
 /* Copy of s with another format; drm (if not NULL) gives DMA_DRM caps */
@@ -276,15 +92,75 @@ map_structure (const GstStructure * s, const gchar * format,
   return out;
 }
 
+/* Template caps: the formats in system memory; with dma, also in DMABuf
+ * memory for the formats that have a DRM fourcc */
+static GstCaps *
+template_caps (const gchar * const *formats, guint n, gboolean dma)
+{
+  GstCaps *caps = gst_caps_new_empty ();
+  GstStructure *s = gst_structure_new_empty ("video/x-raw");
+  GValue list = G_VALUE_INIT;
+
+  g_value_init (&list, GST_TYPE_LIST);
+  for (guint i = 0; i < n; i++) {
+    GValue v = G_VALUE_INIT;
+
+    g_value_init (&v, G_TYPE_STRING);
+    g_value_set_string (&v, formats[i]);
+    gst_value_list_append_and_take_value (&list, &v);
+  }
+  if (n == 1)
+    gst_structure_set (s, "format", G_TYPE_STRING, formats[0], NULL);
+  else
+    gst_structure_set_value (s, "format", &list);
+  g_value_unset (&list);
+  gst_caps_append_structure (caps, s);
+
+  for (guint i = 0; dma && i < n; i++) {
+    gchar *drm = drm_format (formats[i]);
+
+    if (drm != NULL) {
+      s = gst_structure_new_empty ("video/x-raw");
+      gst_caps_append_structure_full (caps, map_structure (s, NULL, drm,
+              FALSE), gst_caps_features_new (FEATURE_DMABUF, NULL));
+      gst_structure_free (s);
+    }
+    g_free (drm);
+  }
+  return caps;
+}
+
+void
+gst_gray16_filter_class_set_formats (GstGray16FilterClass * klass,
+    const gchar * const *src_formats, guint n_src_formats,
+    gboolean drop_colorimetry)
+{
+  GstElementClass *element_class = GST_ELEMENT_CLASS (klass);
+  GstCaps *caps;
+
+  klass->src_formats = src_formats;
+  klass->n_src_formats = n_src_formats;
+  klass->drop_colorimetry = drop_colorimetry;
+
+  caps = template_caps (sink_formats, 1, TRUE);
+  gst_element_class_add_pad_template (element_class,
+      gst_pad_template_new ("sink", GST_PAD_SINK, GST_PAD_ALWAYS, caps));
+  gst_caps_unref (caps);
+
+  caps = template_caps (src_formats, n_src_formats, FALSE);
+  gst_element_class_add_pad_template (element_class,
+      gst_pad_template_new ("src", GST_PAD_SRC, GST_PAD_ALWAYS, caps));
+  gst_caps_unref (caps);
+}
+
 static GstCaps *
 gst_gray16_filter_transform_caps (GstBaseTransform * trans,
     GstPadDirection direction, GstCaps * caps, GstCaps * filter)
 {
-  static const gchar *const gray16[] = { "GRAY16_LE" };
-  GstGray16Filter *self = GST_GRAY16_FILTER (trans);
-  GstGray16FilterClass *klass = GST_GRAY16_FILTER_GET_CLASS (self);
+  GstGray16FilterClass *klass = GST_GRAY16_FILTER_GET_CLASS (trans);
+  /* sink caps give src caps; src caps give sink caps */
   const gchar *const *formats =
-      direction == GST_PAD_SINK ? klass->src_formats : gray16;
+      direction == GST_PAD_SINK ? klass->src_formats : sink_formats;
   const guint n_formats = direction == GST_PAD_SINK ? klass->n_src_formats : 1;
   GstCaps *result;
 
@@ -294,12 +170,6 @@ gst_gray16_filter_transform_caps (GstBaseTransform * trans,
         GST_BASE_TRANSFORM_SINK_PAD (trans));
   } else {
     const guint n = gst_caps_get_size (caps);
-    gboolean dma;
-
-    /* DMABuf input needs nothing; DMABuf output needs a DMA heap */
-    GST_OBJECT_LOCK (self);
-    dma = direction == GST_PAD_SRC || self->dma_heap != NULL;
-    GST_OBJECT_UNLOCK (self);
 
     result = gst_caps_new_empty ();
     for (guint i = 0; i < n; i++)
@@ -307,14 +177,15 @@ gst_gray16_filter_transform_caps (GstBaseTransform * trans,
         gst_caps_append_structure (result,
             map_structure (gst_caps_get_structure (caps, i), formats[k], NULL,
                 klass->drop_colorimetry));
-    for (guint k = 0; dma && k < n_formats; k++) {
-      gchar *drm = drm_format (formats[k]);
+    /* DMABuf input; the output is in system-memory caps */
+    if (direction == GST_PAD_SRC) {
+      gchar *drm = drm_format (sink_formats[0]);
 
       for (guint i = 0; drm != NULL && i < n; i++)
         gst_caps_append_structure_full (result,
             map_structure (gst_caps_get_structure (caps, i), NULL, drm,
                 klass->drop_colorimetry),
-            gst_caps_features_new (GST_CAPS_FEATURE_MEMORY_DMABUF, NULL));
+            gst_caps_features_new (FEATURE_DMABUF, NULL));
       g_free (drm);
     }
   }
@@ -339,8 +210,8 @@ gst_gray16_filter_set_caps (GstBaseTransform * trans, GstCaps * incaps,
   GstVideoInfo in_info, out_info;
   gboolean res;
 
-  res = video_info_from_caps (&in_info, incaps, NULL)
-      && video_info_from_caps (&out_info, outcaps, NULL);
+  res = video_info_from_caps (&in_info, incaps)
+      && video_info_from_caps (&out_info, outcaps);
   if (!res)
     GST_ERROR_OBJECT (trans, "invalid caps %" GST_PTR_FORMAT " -> %"
         GST_PTR_FORMAT, incaps, outcaps);
@@ -360,7 +231,7 @@ gst_gray16_filter_get_unit_size (GstBaseTransform * trans, GstCaps * caps,
 {
   GstVideoInfo info;
 
-  if (!video_info_from_caps (&info, caps, NULL))
+  if (!video_info_from_caps (&info, caps))
     return FALSE;
   *size = GST_VIDEO_INFO_SIZE (&info);
   return TRUE;
@@ -381,15 +252,16 @@ gst_gray16_filter_propose_allocation (GstBaseTransform * trans,
     GstQuery * decide_query, GstQuery * query)
 {
   GstCaps *caps = NULL;
+  gboolean dma = FALSE;
 
   gst_query_parse_allocation (query, &caps, NULL);
-  if (caps == NULL || !gst_video_is_dma_drm_caps (caps)) {
-    /* system memory: a video buffer pool for upstream */
-    if (!GST_BASE_TRANSFORM_CLASS (gst_gray16_filter_parent_class)->
-        propose_allocation (trans, decide_query, query))
-      return FALSE;
-  }
+#if HAVE_DMA_DRM
+  dma = caps != NULL && gst_video_is_dma_drm_caps (caps);
+#endif
   /* DMA_DRM caps: upstream allocates the DMABufs, so no pool */
+  if (!dma && !GST_BASE_TRANSFORM_CLASS (gst_gray16_filter_parent_class)->
+      propose_allocation (trans, decide_query, query))
+    return FALSE;
   if (!gst_query_find_allocation_meta (query, GST_VIDEO_META_API_TYPE, NULL))
     gst_query_add_allocation_meta (query, GST_VIDEO_META_API_TYPE, NULL);
   return TRUE;
@@ -421,18 +293,16 @@ static gboolean
 gst_gray16_filter_decide_allocation (GstBaseTransform * trans,
     GstQuery * query)
 {
-  GstGray16Filter *self = GST_GRAY16_FILTER (trans);
-  GstCaps *outcaps = NULL, *own_caps = NULL;
+  GstCaps *outcaps = NULL;
   GstVideoInfo info;
   GstBufferPool *pool = NULL;
   GstAllocator *allocator = NULL;
   GstAllocationParams params;
   guint size, min = 0, max = 0;
-  gboolean dma = FALSE, have_pool, have_param, ok = FALSE;
-  gchar *heap;
+  gboolean have_pool, have_param, ok = FALSE;
 
   gst_query_parse_allocation (query, &outcaps, NULL);
-  if (outcaps == NULL || !video_info_from_caps (&info, outcaps, &dma))
+  if (outcaps == NULL || !video_info_from_caps (&info, outcaps))
     return FALSE;
   size = (guint) GST_VIDEO_INFO_SIZE (&info);
 
@@ -456,10 +326,6 @@ gst_gray16_filter_decide_allocation (GstBaseTransform * trans,
     size = MAX (size, pool_size);
   }
 
-  GST_OBJECT_LOCK (self);
-  heap = g_strdup (self->dma_heap);
-  GST_OBJECT_UNLOCK (self);
-
   if (pool != NULL) {
     /* Write into the downstream buffers. Keep the allocator of the pool if
      * downstream proposes no allocator. */
@@ -471,39 +337,21 @@ gst_gray16_filter_decide_allocation (GstBaseTransform * trans,
         gst_object_ref (allocator);
       gst_structure_free (config);
     }
-    if (configure_pool (pool, outcaps, size, min, max, allocator, &params)) {
-      GST_INFO_OBJECT (self, "output: downstream pool %" GST_PTR_FORMAT, pool);
-      ok = TRUE;
+    ok = configure_pool (pool, outcaps, size, min, max, allocator, &params);
+    if (ok) {
+      GST_INFO_OBJECT (trans, "output: downstream pool %" GST_PTR_FORMAT,
+          pool);
     } else {
-      GST_INFO_OBJECT (self, "downstream pool refuses the config");
-      gst_clear_object (&pool);
+      GST_INFO_OBJECT (trans, "downstream pool refuses the config");
+      gst_object_unref (pool);
+      pool = NULL;
     }
   }
-
   if (pool == NULL) {
-    if ((dma || heap != NULL) && !allocates_dmabuf (allocator)) {
-      gchar *error = NULL;
-
-      gst_clear_object (&allocator);
-      gst_allocation_params_init (&params);
-      if (heap == NULL)
-        error = g_strdup ("the dma-heap property is not set");
-      else
-        allocator = gray16_heap_allocator_new (heap, &error);
-      if (allocator == NULL) {
-        GST_ELEMENT_ERROR (self, RESOURCE, OPEN_READ_WRITE,
-            ("Cannot allocate DMABuf output buffers"),
-            ("DMA heap %s: %s", GST_STR_NULL (heap), error));
-        g_free (error);
-        goto done;
-      }
-    }
-    /* the pool gets the caps of the memory layout */
-    own_caps = gst_video_info_to_caps (&info);
     pool = gst_video_buffer_pool_new ();
-    ok = configure_pool (pool, own_caps, size, min, max, allocator, &params);
-    GST_INFO_OBJECT (self, "output: own pool, %s memory",
-        allocates_dmabuf (allocator) ? "DMABuf" : "system");
+    ok = configure_pool (pool, outcaps, size, min, max, allocator, &params);
+    GST_INFO_OBJECT (trans, "output: own pool, allocator %" GST_PTR_FORMAT,
+        allocator);
   }
 
   if (ok) {
@@ -517,86 +365,16 @@ gst_gray16_filter_decide_allocation (GstBaseTransform * trans,
       gst_query_add_allocation_param (query, allocator, &params);
   }
 
-done:
-  gst_clear_object (&pool);
-  gst_clear_object (&allocator);
-  if (own_caps != NULL)
-    gst_caps_unref (own_caps);
-  g_free (heap);
+  gst_object_unref (pool);
+  if (allocator != NULL)
+    gst_object_unref (allocator);
   return ok;
-}
-
-/* --- properties --- */
-
-static void
-gst_gray16_filter_set_property (GObject * object, guint prop_id,
-    const GValue * value, GParamSpec * pspec)
-{
-  GstGray16Filter *self = GST_GRAY16_FILTER (object);
-
-  switch (prop_id) {
-    case PROP_DMA_HEAP:{
-      const gchar *s = g_value_get_string (value);
-
-      GST_OBJECT_LOCK (self);
-      g_free (self->dma_heap);
-      self->dma_heap = (s != NULL && *s != '\0') ? g_strdup (s) : NULL;
-      GST_OBJECT_UNLOCK (self);
-      /* new caps and a new allocation apply the change */
-      gst_base_transform_reconfigure_src (GST_BASE_TRANSFORM (self));
-      break;
-    }
-    default:
-      G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
-      break;
-  }
-}
-
-static void
-gst_gray16_filter_get_property (GObject * object, guint prop_id,
-    GValue * value, GParamSpec * pspec)
-{
-  GstGray16Filter *self = GST_GRAY16_FILTER (object);
-
-  switch (prop_id) {
-    case PROP_DMA_HEAP:
-      GST_OBJECT_LOCK (self);
-      g_value_set_string (value, self->dma_heap);
-      GST_OBJECT_UNLOCK (self);
-      break;
-    default:
-      G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
-      break;
-  }
-}
-
-static void
-gst_gray16_filter_finalize (GObject * object)
-{
-  GstGray16Filter *self = GST_GRAY16_FILTER (object);
-
-  g_free (self->dma_heap);
-  G_OBJECT_CLASS (gst_gray16_filter_parent_class)->finalize (object);
 }
 
 static void
 gst_gray16_filter_class_init (GstGray16FilterClass * klass)
 {
-  GObjectClass *gobject_class = G_OBJECT_CLASS (klass);
   GstBaseTransformClass *bt_class = GST_BASE_TRANSFORM_CLASS (klass);
-
-  gobject_class->set_property = gst_gray16_filter_set_property;
-  gobject_class->get_property = gst_gray16_filter_get_property;
-  gobject_class->finalize = gst_gray16_filter_finalize;
-
-  g_object_class_install_property (gobject_class, PROP_DMA_HEAP,
-      g_param_spec_string ("dma-heap", "DMA heap",
-          "DMA heap device for DMABuf output, for example "
-          "/dev/dma_heap/system or /dev/dma_heap/linux,cma. When set, the "
-          "element offers memory:DMABuf output caps and allocates DMABufs "
-          "from the heap if downstream proposes no buffer pool. "
-          "Empty: system memory", NULL,
-          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
 
   bt_class->transform_caps = gst_gray16_filter_transform_caps;
   bt_class->set_caps = gst_gray16_filter_set_caps;
@@ -612,5 +390,4 @@ gst_gray16_filter_class_init (GstGray16FilterClass * klass)
 static void
 gst_gray16_filter_init (GstGray16Filter * self)
 {
-  self->dma_heap = NULL;
 }
