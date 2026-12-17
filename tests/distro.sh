@@ -29,7 +29,6 @@ archive_sources() {
     -e 's|archive.ubuntu.com|old-releases.ubuntu.com|g' \
     -e 's|security.ubuntu.com|old-releases.ubuntu.com|g' \
     -e 's|ports.ubuntu.com/ubuntu-ports|old-releases.ubuntu.com/ubuntu|g' $files
-  sed -i -e '/-updates/d' $files 2>/dev/null || true
 }
 
 update() {
@@ -46,21 +45,13 @@ install_packages() {
     python3 python3-numpy python3-matplotlib
 }
 
-# Remove the security and updates sources (one-line format only)
-drop_update_sources() {
-  sed -i -e '/security/d' -e '/-updates/d' /etc/apt/sources.list 2>/dev/null || true
-}
-
-# A release that moves to the archive can fail in update or in install
+# A release that moves to the archive can fail in update or in install.
+# Keep the security and updates sources: the image has their packages.
 if ! { update && install_packages; }; then
-  echo "[distro] package servers refuse ${PRETTY_NAME}: without updates"
-  drop_update_sources
-  if ! { update && install_packages; }; then
-    echo "[distro] package servers refuse ${PRETTY_NAME}: using the archive"
-    archive_sources
-    update
-    install_packages
-  fi
+  echo "[distro] package servers refuse ${PRETTY_NAME}: using the archive"
+  archive_sources
+  update
+  install_packages
 fi
 
 echo "[distro] system: ${PRETTY_NAME} ($(uname -m))"

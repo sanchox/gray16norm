@@ -302,13 +302,13 @@ The pixel kernels are in `gray16kernels.c`. Each kernel has a C version and an a
 ## NEON build notes
 
 - aarch64: NEON is enabled by default; no extra flags required.
-- armv7 (32-bit): enable NEON if available, for example:
+- armv7 (32-bit): the compiler flags select the kernels. Without NEON flags (the default of Debian armhf), the build uses the GNU vector or C kernels. For a CPU with NEON (for example i.MX 6, Allwinner H3 and A20, Rockchip RK3288), add the flags:
 
 ```bash
 make CFLAGS+=" -mfpu=neon -mfloat-abi=hard "
 ```
 
-If NEON is unavailable, the plugin falls back to scalar paths automatically.
+A build with NEON flags does not run on a CPU without NEON. CI tests armv7 with and without NEON (QEMU). Yocto builds give the flags of the machine.
 
 ## Environment variables
 
