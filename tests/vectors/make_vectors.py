@@ -3,8 +3,8 @@ element configuration, computed by a numpy reference model.
 
 The reference model follows the documented arithmetic of the elements. It
 does not use the C code. The expected values are the MD5 of each output
-frame and the MD5 of all output frames of a case, over the visible bytes
-of each row (no row padding).
+frame, over the visible bytes of each row (no row padding), and the
+checksum that videocodectestsink gives for all output frames of a case.
 
 The script also writes the validateflow tests (tests/validate/*.validatetest).
 gst-validate-1.0 writes their expectation files (tests/validate.sh
@@ -239,12 +239,63 @@ def md5(data):
     return hashlib.md5(data).hexdigest()
 
 
+def unpack_rgb(frame, fmt):
+    """Packed output frame -> (h, w, 3) uint8 R, G, B, as videoconvert
+    unpacks it (5 and 6 bit values are extended by bit replication)"""
+    h = frame.shape[0]
+    if fmt in ("RGB", "BGR"):
+        px = frame.reshape(h, -1, 3)
+        return px if fmt == "RGB" else px[..., ::-1]
+    if fmt in ("RGBx", "RGBA"):
+        return frame.reshape(h, -1, 4)[..., :3]
+    if fmt in ("BGRx", "BGRA"):
+        return frame.reshape(h, -1, 4)[..., 2::-1]
+    p = frame.view("<u2").astype(np.uint32)
+    if fmt == "RGB16":
+        r, g, b = (p >> 11) & 31, (p >> 5) & 63, p & 31
+    elif fmt == "BGR16":
+        b, g, r = (p >> 11) & 31, (p >> 5) & 63, p & 31
+    else:
+        r, g, b = (p >> 10) & 31, (p >> 5) & 31, p & 31
+    r = (r << 3) | (r >> 2)
+    b = (b << 3) | (b >> 2)
+    g = (g << 2) | (g >> 4) if fmt != "RGB15" else (g << 3) | (g >> 2)
+    return np.stack([r, g, b], -1).astype(np.uint8)
+
+
+def sink_checksum(frames, fmt):
+    """(method, MD5) for videocodectestsink, which takes YUV formats only.
+
+    y42b: rows of a multiple of 16 bytes. The output bytes are read as
+      Y42B with no row padding: the checksum covers all bytes in order.
+    gray-y444: GRAY8 through videoconvert to Y444 (Y = gray, U = V = 128).
+    gbr-y444: RGB formats through videoconvert to planar GBR, read as Y444
+      (same layout). The checksum covers the G, B and R planes; no alpha.
+    """
+    h = hashlib.md5()
+    if frames[0].shape[1] % 16 == 0:
+        for f in frames:
+            h.update(f.tobytes())
+        return "y42b", h.hexdigest()
+    if fmt == "GRAY8":
+        for f in frames:
+            h.update(f.tobytes())
+            h.update(bytes([128]) * (2 * f.size))
+        return "gray-y444", h.hexdigest()
+    for f in frames:
+        rgb = unpack_rgb(f, fmt)
+        for c in (1, 2, 0):
+            h.update(np.ascontiguousarray(rgb[..., c]).tobytes())
+    return "gbr-y444", h.hexdigest()
+
+
 def manifest(inputs, out):
     lines = [
         "# Test vectors for gray16norm, gray16color and gray16window.",
         "# Rebuild with: python3 tests/vectors/make_vectors.py",
-        "# Expected values: MD5 of the visible bytes of each output frame",
-        "# and of all output frames, from a numpy reference model.",
+        "# Expected values, from a numpy reference model: MD5 of the visible",
+        "# bytes of each output frame, and the checksum of videocodectestsink",
+        "# for all output frames (see sink_checksum in make_vectors.py).",
         "# vector NAME WIDTH HEIGHT FRAMES MD5-OF-INPUT-FILE",
     ]
     for name, frames in inputs.items():
@@ -252,13 +303,14 @@ def manifest(inputs, out):
         lines.append(f"vector {name} {w} {h} {n} "
                      f"{md5(frames.astype('<u2').tobytes())}")
     lines.append("# case VECTOR | LAUNCH | OUTPUT-FORMAT | "
-                 "MD5 OF EACH FRAME | MD5 OF ALL FRAMES")
+                 "MD5 OF EACH FRAME | SINK-METHOD SINK-MD5")
     for name in inputs:
         for i, (launch, fmt) in enumerate(CASES):
             frames = out[name, i]
             each = ",".join(md5(f.tobytes()) for f in frames)
-            whole = md5(b"".join(f.tobytes() for f in frames))
-            lines.append(f"case {name} | {launch} | {fmt} | {each} | {whole}")
+            method, sink = sink_checksum(frames, fmt)
+            lines.append(f"case {name} | {launch} | {fmt} | {each} | "
+                         f"{method} {sink}")
     return "\n".join(lines) + "\n"
 
 

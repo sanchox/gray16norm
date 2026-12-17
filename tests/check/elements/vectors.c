@@ -5,8 +5,14 @@
  * (tests/vectors/make_vectors.py).
  *
  * test_harness: MD5 of the visible bytes of each output frame (GstHarness).
- * test_videocodectestsink: MD5 of all output frames, computed by the
- *   videocodectestsink element (gst-plugins-bad).
+ * test_videocodectestsink: checksum of all output frames, computed by the
+ *   videocodectestsink element (gst-plugins-bad). This sink takes YUV
+ *   formats only; the manifest gives the method for each case:
+ *   y42b: the output bytes are read as Y42B with a width of row / 2. Rows
+ *     are a multiple of 16 bytes, so Y42B has no row padding.
+ *   gray-y444: GRAY8 through videoconvert to Y444 (no loss).
+ *   gbr-y444: RGB formats through videoconvert to planar GBR (no loss),
+ *     read as Y444, which has the same layout.
  *
  * VECTORS_DIR overrides the directory (default tests/vectors).
  * GRAY16_REQUIRE_TOOLS=1 makes a missing videocodectestsink a failure.
@@ -20,7 +26,7 @@ typedef struct {
 } Vector;
 
 typedef struct {
-  gchar *vector, *launch, *format, *all_md5;
+  gchar *vector, *launch, *format, *sink_method, *sink_md5;
   gchar **frame_md5;
 } Case;
 
@@ -85,7 +91,8 @@ free_case (gpointer p)
   g_free (c->vector);
   g_free (c->launch);
   g_free (c->format);
-  g_free (c->all_md5);
+  g_free (c->sink_method);
+  g_free (c->sink_md5);
   g_strfreev (c->frame_md5);
   g_free (c);
 }
@@ -111,7 +118,7 @@ load_manifest (void)
       g_hash_table_insert (m->vectors, g_strdup (f[1]), load_vector (f));
       g_strfreev (f);
     } else if (g_str_has_prefix (lines[i], "case ")) {
-      /* case VECTOR | LAUNCH | FORMAT | MD5,MD5,... | MD5 */
+      /* case VECTOR | LAUNCH | FORMAT | MD5,MD5,... | METHOD MD5 */
       gchar **f = g_strsplit (lines[i] + 5, "|", -1);
       Case *c = g_new0 (Case, 1);
       const Vector *v;
@@ -123,7 +130,13 @@ load_manifest (void)
       c->launch = g_strdup (f[1]);
       c->format = g_strdup (f[2]);
       c->frame_md5 = g_strsplit (f[3], ",", -1);
-      c->all_md5 = g_strdup (f[4]);
+      {
+        gchar **ms = g_strsplit (f[4], " ", -1);
+        fail_unless_equals_int (g_strv_length (ms), 2);
+        c->sink_method = g_strdup (ms[0]);
+        c->sink_md5 = g_strdup (ms[1]);
+        g_strfreev (ms);
+      }
       v = g_hash_table_lookup (m->vectors, c->vector);
       fail_unless (v != NULL, "unknown vector %s", c->vector);
       fail_unless_equals_int (g_strv_length (c->frame_md5), v->frames);
@@ -263,30 +276,38 @@ GST_START_TEST (test_videocodectestsink)
     const GstVideoFormatInfo *finfo =
         gst_video_format_get_info (gst_video_format_from_string (c->format));
     const gint row = v->width * GST_VIDEO_FORMAT_INFO_PSTRIDE (finfo, 0);
-    gchar *desc, *sum;
+    gchar *tail, *desc, *sum;
 
-    /* videocodectestsink takes YUV formats only, so the output bytes are
-     * read as Y42B with a width of row / 2. Y42B has no row padding when
-     * row is a multiple of 16. Then the sink hashes all bytes in order. */
-    if (row % 16 != 0)
+    if (!strcmp (c->sink_method, "y42b")) {
+      fail_unless (row % 16 == 0, "%s: row of %d bytes", c->vector, row);
+      tail = g_strdup_printf ("rawvideoparse use-sink-caps=false format=y42b "
+          "width=%d height=%d framerate=30/1", row / 2, v->height);
+    } else if (!strcmp (c->sink_method, "gray-y444")) {
+      tail = g_strdup ("videoconvert ! video/x-raw,format=Y444");
+    } else if (!strcmp (c->sink_method, "gbr-y444")) {
+      tail = g_strdup_printf ("videoconvert ! video/x-raw,format=GBR ! "
+          "rawvideoparse use-sink-caps=false format=y444 width=%d height=%d "
+          "framerate=30/1", v->width, v->height);
+    } else {
+      fail ("unknown method %s", c->sink_method);
       continue;
+    }
     desc = g_strdup_printf ("filesrc location=\"%s/%s.gray16\" ! "
         "rawvideoparse format=gray16-le width=%d height=%d "
         "plane-strides=<%d> framerate=30/1 ! %s ! video/x-raw,format=%s ! "
-        "rawvideoparse use-sink-caps=false format=y42b width=%d height=%d "
-        "framerate=30/1 ! videocodectestsink sync=false", vectors_dir (),
-        c->vector, v->width, v->height, 2 * v->width, c->launch, c->format,
-        row / 2, v->height);
+        "%s ! videocodectestsink sync=false", vectors_dir (), c->vector,
+        v->width, v->height, 2 * v->width, c->launch, c->format, tail);
     sum = run_pipeline (desc);
-    if (strcmp (sum, c->all_md5) != 0)
-      g_string_append_printf (errors, "%s | %s | %s: got %s want %s\n",
-          c->vector, c->launch, c->format, sum, c->all_md5);
+    if (strcmp (sum, c->sink_md5) != 0)
+      g_string_append_printf (errors, "%s | %s | %s | %s: got %s want %s\n",
+          c->vector, c->launch, c->format, c->sink_method, sum, c->sink_md5);
     g_free (sum);
     g_free (desc);
+    g_free (tail);
     run++;
   }
   GST_INFO ("%u of %u cases", run, m->cases->len);
-  fail_unless (run > 0, "no case with a row size that is a multiple of 16");
+  fail_unless_equals_int (run, m->cases->len);
   fail_unless (errors->len == 0, "streams differ from the reference:\n%s",
       errors->str);
 
