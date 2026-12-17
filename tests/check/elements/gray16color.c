@@ -203,6 +203,8 @@ GST_START_TEST (test_stress_property_changes)
   g_value_set_uint (&v[2], 10);
   g_value_init (&v[3], G_TYPE_UINT);
   g_value_set_uint (&v[3], 200);
+  /* the first frames can come before the threads set the properties */
+  g_object_set (hn->element, "palette", "turbo", "alpha", 10, NULL);
   for (guint t = 0; t < 4; t++)
     threads[t] = gst_harness_stress_property_start_full (hn, props[t], &v[t],
         0);
