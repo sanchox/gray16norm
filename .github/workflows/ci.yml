@@ -110,8 +110,8 @@ jobs:
           sudo modprobe vivid
           sudo modprobe vicodec
           sudo modprobe vkms
-          sudo chmod a+rw /dev/video* /dev/dri/card* /dev/dma_heap/system
-          ls -l /dev/video* /dev/dri /dev/dma_heap
+          sudo chmod a+rw /dev/video* /dev/dri/card*
+          ls -l /dev/video* /dev/dri
           grep -H . /sys/class/video4linux/*/name
 
       - name: Build
@@ -120,31 +120,45 @@ jobs:
       - name: Unit, element and DMABuf tests
         run: make check
 
-  gstreamer-1-26:
-    name: test (Debian 13, GStreamer 1.26)
-    runs-on: ubuntu-24.04
-    container: debian:trixie
-    env:
-      GRAY16_REQUIRE_TOOLS: 1
+  distro:
+    name: ${{ matrix.image }} (${{ matrix.platform }}${{ matrix.cflags && ', NEON' || '' }})
+    runs-on: ${{ matrix.platform == 'linux/arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        # GStreamer 1.14, 1.16, 1.18, 1.20, 1.22, 1.26 and the newest
+        image: [debian:buster, ubuntu:20.04, debian:bullseye, ubuntu:22.04,
+                debian:bookworm, debian:trixie, debian:sid]
+        platform: [linux/amd64, linux/arm64]
+        include:
+          # 32-bit ARM (QEMU), without and with NEON
+          - image: debian:bookworm
+            platform: linux/arm/v7
+          - image: debian:bookworm
+            platform: linux/arm/v7
+            cflags: -mfpu=neon
     steps:
-      - name: Install dependencies
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends \
-            build-essential pkg-config ca-certificates git \
-            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
-            gstreamer1.0-tools gstreamer1.0-plugins-base \
-            gstreamer1.0-plugins-bad \
-            python3 python3-numpy python3-matplotlib
-          pkg-config --modversion gstreamer-1.0
-
       - uses: actions/checkout@v5
 
-      - name: Build
-        run: make
+      - name: Make LUT headers on the runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            python3-numpy python3-matplotlib
+          mkdir -p luts
+          (cd luts && python3 ../lut_gen.py --all)
 
-      - name: Unit and element tests
-        run: make check
+      - name: Install QEMU
+        if: ${{ matrix.platform == 'linux/arm/v7' }}
+        run: sudo apt-get install -y --no-install-recommends qemu-user-static
+
+      - name: Build and test in the container
+        run: |
+          docker run --rm --platform ${{ matrix.platform }} \
+            -e CFLAGS="${{ matrix.cflags }}" \
+            -v "$PWD:/src" -w /src ${{ matrix.image }} \
+            bash tests/distro.sh luts
 
   instructions:
     name: instruction count (${{ matrix.runner }})

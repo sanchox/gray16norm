@@ -8,6 +8,7 @@
 *.dylib
 
 gray16_to_rgb_lut*.h
+lut_gen.stamp
 bench/out*/
 bench/bench_kernels
 bench/bench_kernels-static
