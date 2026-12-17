@@ -12,7 +12,6 @@
 #include <gst/base/gstbasetransform.h>
 #include <gst/gstutils.h>
 #include <gst/video/gstvideometa.h>
-#include <gst/allocators/gstdmabuf.h>
 #include <string.h>
 #include <stdint.h>
 
@@ -24,6 +23,7 @@
 #include "gray16_to_rgb_lut_prism.h"     /* gray16_to_rgb_prism */
 
 #include "gray16kernels.h"
+#include "gstgray16filter.h"
 
 #ifndef PACKAGE
 #define PACKAGE "gray16norm"
@@ -41,7 +41,7 @@ typedef enum {
 } GstGray16NormPalette;
 
 typedef struct GstGray16Norm {
-	GstVideoFilter parent;
+	GstGray16Filter parent;
 
 	gboolean auto_range;
 	guint16  black_level;
@@ -71,7 +71,7 @@ typedef struct GstGray16Norm {
 } GstGray16Norm;
 
 typedef struct GstGray16NormClass {
-	GstVideoFilterClass parent_class;
+	GstGray16FilterClass parent_class;
 } GstGray16NormClass;
 
 #define GST_TYPE_GRAY16NORM            (gst_gray16norm_get_type())
@@ -80,28 +80,16 @@ typedef struct GstGray16NormClass {
 #define GST_IS_GRAY16NORM(obj)         (G_TYPE_CHECK_INSTANCE_TYPE((obj),GST_TYPE_GRAY16NORM))
 #define GST_IS_GRAY16NORM_CLASS(klass) (G_TYPE_CHECK_CLASS_TYPE((klass),GST_TYPE_GRAY16NORM))
 
-G_DEFINE_TYPE (GstGray16Norm, gst_gray16norm, GST_TYPE_VIDEO_FILTER);
+G_DEFINE_TYPE (GstGray16Norm, gst_gray16norm, GST_TYPE_GRAY16_FILTER);
 
 /* Forward declarations for GObject vfuncs defined later */
 static void gst_gray16norm_dispose (GObject *object);
 
-/* --- pad templates --- */
+/* --- output formats --- */
 
-static GstStaticPadTemplate sink_tmpl =
-GST_STATIC_PAD_TEMPLATE (
-		"sink",
-		GST_PAD_SINK,
-		GST_PAD_ALWAYS,
-		GST_STATIC_CAPS ("video/x-raw, format=(string)GRAY16_LE")
-		);
-
-static GstStaticPadTemplate src_tmpl =
-GST_STATIC_PAD_TEMPLATE (
-        "src",
-        GST_PAD_SRC,
-        GST_PAD_ALWAYS,
-        GST_STATIC_CAPS ("video/x-raw, format=(string){ GRAY8, RGB, BGR, RGBx, BGRx, RGBA, BGRA }")
-        );
+static const gchar *const src_formats[] = {
+	"GRAY8", "RGB", "BGR", "RGBx", "BGRx", "RGBA", "BGRA"
+};
 
 /* --- GstVideoFilter::set_info --- */
 
@@ -458,181 +446,6 @@ gst_gray16norm_transform_frame (GstVideoFilter * video_filter,
     return GST_FLOW_OK;
 }
 
-/* --- GstBaseTransform::transform_caps --- */
-
-static GstCaps *
-gst_gray16norm_transform_caps (GstBaseTransform * trans,
-		GstPadDirection direction,
-		GstCaps * caps,
-		GstCaps * filter)
-{
-	/* ANY caps on input: use template caps for the opposite side */
-	if (gst_caps_is_any (caps)) {
-		GstCaps *tmpl;
-
-		if (direction == GST_PAD_SINK) {
-			/* caps are defined for sink, return caps for src */
-			tmpl = gst_static_pad_template_get_caps (&src_tmpl);
-		} else {
-			/* caps are defined for src, return caps for sink */
-			tmpl = gst_static_pad_template_get_caps (&sink_tmpl);
-		}
-
-		if (filter) {
-			GstCaps *intersection = gst_caps_intersect_full (tmpl, filter,
-					GST_CAPS_INTERSECT_FIRST);
-			gst_caps_unref (tmpl);
-			return intersection;
-		}
-
-  /* Note: pad templates don't advertise memory features explicitly.
-     * Actual memory features (e.g., memory:DMABuf) will be added in the
-     * non-ANY path below during transform_caps negotiation. */
-    return tmpl;
-  }
-
-	if (gst_caps_is_empty (caps)) {
-		return gst_caps_new_empty ();
-	}
-
-	GstCaps *result = gst_caps_new_empty();
-
-	const guint n = gst_caps_get_size (caps);
-	for (guint i = 0; i < n; i++) {
-		const GstStructure *s = gst_caps_get_structure (caps, i);
-		if (direction == GST_PAD_SINK) {
-	   /* From sink (GRAY16_LE) to src: advertise GRAY8 and RGB* variants */
-	   static const char *fmts[] = {"GRAY8","RGB","BGR","RGBx","BGRx","RGBA","BGRA"};
-	   for (guint k=0;k<G_N_ELEMENTS(fmts);k++) {
-	     GstStructure *sc = gst_structure_copy (s);
-	     gst_structure_set (sc, "format", G_TYPE_STRING, fmts[k], NULL);
-	     /* Output caps carry no input colorimetry fields */
-	     gst_structure_remove_field (sc, "colorimetry");
-	     gst_structure_remove_field (sc, "chroma-site");
-	     gst_structure_remove_field (sc, "range");
-	     gst_caps_append_structure (result, sc);
-	   }
-		} else {
-			/* From src caps to sink caps */
-			GstStructure *s2 = gst_structure_copy (s);
-			gst_structure_set (s2, "format", G_TYPE_STRING, "GRAY16_LE", NULL);
-			/* Input caps carry no output colorimetry fields */
-			gst_structure_remove_field (s2, "colorimetry");
-			gst_structure_remove_field (s2, "chroma-site");
-			gst_structure_remove_field (s2, "range");
-			gst_caps_append_structure (result, s2);
-		}
-	}
-
-  /* Duplicate caps with memory:DMABuf features to advertise DMABuf support */
-  GstCaps *dmabuf_caps = gst_caps_copy (result);
-  const guint m = gst_caps_get_size (dmabuf_caps);
-  for (guint i = 0; i < m; i++) {
-    gst_caps_set_features (dmabuf_caps, i,
-        gst_caps_features_new ("memory:DMABuf", NULL));
-  }
-  GstCaps *merged = gst_caps_merge (result, dmabuf_caps);
-
-  if (filter) {
-    GstCaps *intersection = gst_caps_intersect_full (merged, filter,
-            GST_CAPS_INTERSECT_FIRST);
-    gst_caps_unref (merged);
-    return intersection;
-  }
-
-  return merged;
-}
-
-/* --- Allocation negotiation (DMABuf-friendly) --- */
-
-static gboolean
-gst_gray16norm_propose_allocation (GstBaseTransform * trans,
-                                   GstQuery * decide_query,
-                                   GstQuery * query)
-{
-  /* Always require GstVideoMeta; allocator suggestion is deferred to decide_allocation
-   * after we know the negotiated caps features. */
-  gst_query_add_allocation_meta (query, GST_VIDEO_META_API_TYPE, NULL);
-  return TRUE;
-}
-
-static gboolean
-gst_gray16norm_decide_allocation (GstBaseTransform * trans,
-                                  GstQuery * query)
-{
-  GstCaps *caps = NULL;
-  gst_query_parse_allocation (query, &caps, NULL);
-  if (!caps) {
-    /* Should not happen; ask upstream for caps */
-    return FALSE;
-  }
-
-  GstVideoInfo vinfo;
-  if (!gst_video_info_from_caps (&vinfo, caps))
-    return FALSE;
-
-  /* If downstream already proposed a pool, keep it. */
-  GstBufferPool *pool = NULL;
-  guint size = GST_VIDEO_INFO_SIZE (&vinfo);
-  guint min = 2, max = 0; /* 0 = unlimited */
-  if (gst_query_get_n_allocation_pools (query) > 0) {
-    gst_query_parse_nth_allocation_pool (query, 0, &pool, &size, &min, &max);
-  }
-
-  if (!pool) {
-    pool = gst_video_buffer_pool_new ();
-  }
-
-  GstStructure *config = gst_buffer_pool_get_config (pool);
-  gst_buffer_pool_config_set_params (config, caps, size, min, max);
-  gst_buffer_pool_config_add_option (config, GST_BUFFER_POOL_OPTION_VIDEO_META);
-
-  /* Decide whether DMABuf was negotiated on our src pad caps. Only prefer DMABuf
-   * allocator if features explicitly contain memory:DMABuf. */
-  gboolean use_dmabuf = FALSE;
-  do {
-    GstPad *srcpad = GST_BASE_TRANSFORM_SRC_PAD (trans);
-    if (!srcpad) break;
-    GstCaps *current = gst_pad_get_current_caps (srcpad);
-    if (!current) break;
-    /* Iterate structures and check features */
-    const guint n = gst_caps_get_size (current);
-    for (guint i = 0; i < n; i++) {
-      const GstCapsFeatures *feat = gst_caps_get_features (current, i);
-      if (feat && gst_caps_features_contains (feat, "memory:DMABuf")) {
-        use_dmabuf = TRUE;
-        break;
-      }
-    }
-    gst_caps_unref (current);
-  } while (0);
-
-  if (use_dmabuf) {
-    GstAllocator *dmabuf_alloc = gst_dmabuf_allocator_new ();
-    if (dmabuf_alloc) {
-      gst_buffer_pool_config_set_allocator (config, dmabuf_alloc, NULL);
-      gst_object_unref (dmabuf_alloc);
-    }
-  }
-
-  if (!gst_buffer_pool_set_config (pool, config)) {
-    gst_object_unref (pool);
-    return FALSE;
-  }
-
-  /* Replace any existing pool entry */
-  while (gst_query_get_n_allocation_pools (query) > 0)
-    gst_query_remove_nth_allocation_pool (query, 0);
-  gst_query_add_allocation_pool (query, pool, size, min, max);
-  gst_object_unref (pool);
-
-  /* Ensure we request GstVideoMeta on allocations */
-  gst_query_add_allocation_meta (query, GST_VIDEO_META_API_TYPE, NULL);
-
-  return TRUE;
-}
-
-
 /* --- GObject properties --- */
 
 enum {
@@ -742,7 +555,6 @@ gst_gray16norm_class_init (GstGray16NormClass * klass)
 	GObjectClass         *gobject_class = G_OBJECT_CLASS (klass);
 	GstElementClass      *element_class = GST_ELEMENT_CLASS (klass);
 	GstVideoFilterClass  *video_filter_class = GST_VIDEO_FILTER_CLASS (klass);
-	GstBaseTransformClass *bt_class = GST_BASE_TRANSFORM_CLASS (klass);
 
 	gobject_class->set_property = gst_gray16norm_set_property;
 	gobject_class->get_property = gst_gray16norm_get_property;
@@ -790,19 +602,12 @@ gst_gray16norm_class_init (GstGray16NormClass * klass)
 			"Normalize GRAY16 to GRAY8 or map to RGB via LUT; auto or manual range",
 			"GstGray16Norm Authors");
 
-	gst_element_class_add_pad_template (
-			element_class,
-			gst_static_pad_template_get (&sink_tmpl));
-	gst_element_class_add_pad_template (
-			element_class,
-			gst_static_pad_template_get (&src_tmpl));
+	gst_gray16_filter_class_set_formats (GST_GRAY16_FILTER_CLASS (klass),
+			src_formats, G_N_ELEMENTS (src_formats), TRUE);
 
 	video_filter_class->set_info        = gst_gray16norm_set_info;
 	video_filter_class->transform_frame = gst_gray16norm_transform_frame;
 
- bt_class->transform_caps            = gst_gray16norm_transform_caps;
- bt_class->propose_allocation        = gst_gray16norm_propose_allocation;
- bt_class->decide_allocation         = gst_gray16norm_decide_allocation;
 
 	GST_DEBUG_CATEGORY_INIT (gst_gray16norm_debug, "gray16norm", 0,
 			"GRAY16 normalizer to GRAY8 or RGB (LUT)");

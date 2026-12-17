@@ -110,6 +110,29 @@ Enable element-specific logs if needed:
 GST_DEBUG=gray16window:4 gst-inspect-1.0 gray16window
 ```
 
+### DMABuf memory (all elements)
+
+The elements process the pixels on the CPU. They take and give DMABuf memory, so a pipeline can stay zero-copy from a camera to an encoder or a display:
+
+- Input: DMABuf memory in system-memory caps (for example `v4l2src io-mode=dmabuf`), and `video/x-raw(memory:DMABuf),format=DMA_DRM` caps. GStreamer synchronizes the CPU access to DMABufs.
+- Output to a downstream pool: if downstream proposes a buffer pool (for example `kmssink`, V4L2 encoders and sinks with `io-mode=mmap` or `dmabuf`, `waylandsink`), the element writes into these buffers. If downstream proposes only an allocator, the element uses it.
+- Output from a DMA heap: set `dma-heap` (for example `/dev/dma_heap/system`, or `/dev/dma_heap/linux,cma` for contiguous memory). Then the element allocates DMABufs from the heap when downstream proposes no pool (for example V4L2 encoders with `output-io-mode=dmabuf-import`, which copy other memory), and offers `memory:DMABuf` output caps.
+- Only linear DMABufs (no DRM modifier) are negotiated, because the CPU reads and writes the pixels.
+- DMA_DRM caps need a DRM fourcc for the format. GStreamer 1.24 has none for GRAY16_LE, GRAY8 and RGB15; GStreamer 1.26 and later have them for GRAY16_LE (`R16`) and GRAY8 (`R8`). The pad templates follow the GStreamer version at run time. With GStreamer 1.24, DMABuf input still works in system-memory caps.
+
+Property of all elements:
+- `dma-heap` (string, default: empty): DMA heap device for DMABuf output. Empty: system memory.
+
+Example (camera to V4L2 encoder, no copies):
+
+```bash
+gst-launch-1.0 v4l2src io-mode=dmabuf ! video/x-raw,format=GRAY16_LE ! \
+  gray16norm dma-heap=/dev/dma_heap/system ! video/x-raw,format=GRAY8 ! \
+  v4l2fwhtenc output-io-mode=dmabuf-import ! fakesink
+```
+
+CPU access to DMABufs can be slow on some systems (uncached memory). Measure on the target device.
+
 ## LUT generation
 
 LUT headers (65,536 RGB triplets per palette) are generated automatically at build time. This ensures all palettes are available for RGB output.
@@ -168,6 +191,7 @@ All tests use the plugin in the repository root (no install).
 - `make test-functional`: short `gst-launch-1.0` pipelines; fail if a pipeline fails.
 - Caps tests (`tests/check/elements/caps.c`): accept-caps queries on both pads, the caps transform in both directions (formats, kept and removed fields, ANY, EMPTY, filters, several structures), and `set_caps` with caps that the pads reject.
 - Test vectors (`tests/check/elements/vectors.c`): every case of `tests/vectors/vectors.txt` must give the expected MD5 for each output frame (GstHarness) and for all output frames (`videocodectestsink`). See "Test vectors" below.
+- DMABuf tests (`tests/check/elements/dmabuf.c`): DMABuf input, output into the memory of a downstream allocator or pool, pools that change the config, DMA_DRM caps, refused DRM modifiers and DMA heap errors. These tests use fake DMABufs (memfd files), so they run everywhere. With `/dev/dma_heap/system` and the kernel modules `vivid`, `vicodec` and `vkms`, more tests run real pipelines: camera to V4L2 encoder (`io-mode` mmap, dmabuf and dmabuf-import) and to `kmssink`. They fail if a copy is reported in the `GST_PERFORMANCE` log or if the output does not match the output for the same frame in system memory.
 - `make test-python`: unit tests of `lut_gen.py` (every palette, `--all`, aliases and errors) and a check that the committed test vectors match the reference model.
 - `make test-build`: build system checks (`tests/build.sh`): `make -j8` runs the LUT generator once, `CFLAGS` from the environment and the command line are added to the required flags, `make debug` uses sanitizers.
 - `make test-validate`: validateflow tests (`tests/validate.sh`, needs `gst-validate-1.0`). See "Test vectors" below.
@@ -184,9 +208,17 @@ ASAN_OPTIONS=detect_leaks=0 make check OPT="-O1 -g" \
   SANITIZERS="-fsanitize=address,undefined"
 ```
 
-Tests that need `videocodectestsink` (gst-plugins-bad) or `gst-validate-1.0` are skipped when the tool is missing. Set `GRAY16_REQUIRE_TOOLS=1` to make a missing tool a failure.
+Tests that need `videocodectestsink` (gst-plugins-bad) or `gst-validate-1.0` are skipped when the tool is missing. Set `GRAY16_REQUIRE_TOOLS=1` to make a missing tool a failure. The real DMABuf tests are skipped when the devices are missing; set `GRAY16_REQUIRE_DMABUF=1` to make this a failure. To run them on Linux:
 
-The workflow `.github/workflows/ci.yml` runs the tests on x86-64 and arm64 (GitHub-hosted runners), with SIMD on and off, and with sanitizers, compares the instruction counts with the previous commit (or the pull request base), and reports the coverage. It installs gst-plugins-bad, builds gst-devtools and sets `GRAY16_REQUIRE_TOOLS=1`.
+```bash
+sudo modprobe vivid
+sudo modprobe vicodec
+sudo modprobe vkms
+sudo chmod a+rw /dev/video* /dev/dri/card* /dev/dma_heap/system
+GRAY16_REQUIRE_DMABUF=1 make check
+```
+
+The workflow `.github/workflows/ci.yml` runs the tests on x86-64 and arm64 (GitHub-hosted runners), with SIMD on and off, and with sanitizers, compares the instruction counts with the previous commit (or the pull request base), and reports the coverage. It installs gst-plugins-bad, builds gst-devtools and sets `GRAY16_REQUIRE_TOOLS=1`. The `dmabuf` jobs load the virtual devices on the runners and run the real DMABuf tests. A Debian 13 container job runs `make check` with GStreamer 1.26 (DMA_DRM caps for GRAY16_LE and GRAY8).
 
 ## Test vectors
 
@@ -197,7 +229,11 @@ Vectors: all 65536 input values, a ramp with an odd width, 12-bit sensor noise, 
 Three tests use the vectors:
 
 - GstHarness (`make check`): all cases, MD5 of each frame. Input rows have different strides and padding.
-- `videocodectestsink` from gst-plugins-bad (`make check`): the MD5 of all frames of a case, as for codec conformance tests. This sink takes YUV formats only. The test reads the output bytes as Y42B with a width of R/2, where R is the row size in bytes. When R is a multiple of 16, Y42B has no row padding and the sink hashes all output bytes in order. The test uses the cases with such row sizes (112 of 180).
+- `videocodectestsink` from gst-plugins-bad (`make check`): the MD5 of all frames of a case, as for codec conformance tests, for all 180 cases. This sink takes YUV formats only. A usual RGB to YUV conversion loses data (over all 2^24 colors, RGB to Y444 gives 2.7 million values with limited range, 4.0 million with full range), so the test uses conversions with no loss:
+  - Rows of a multiple of 16 bytes (112 cases): the output bytes are read as Y42B with a width of R/2, where R is the row size in bytes. Y42B then has no row padding, and the sink hashes all output bytes in order, alpha included.
+  - GRAY8 (24 cases): `videoconvert` to Y444 (Y is the gray value, U and V are 128).
+  - RGB formats (44 cases): `videoconvert` to planar GBR (no color matrix), read as Y444, which has the same layout. The checksum covers G, B and R; it has no alpha. `videoconvert` extends 5 and 6 bit values by bit replication.
+  `make_vectors.py` writes the method and the expected checksum of each case.
 - validateflow from gst-devtools (`make test-validate`): `tests/validate/VECTOR.validatetest` sends a vector through all cases (`tee`) and records the events and buffers on the source pad of each element: caps, segment, timestamps, flags, metas and the MD5 of each buffer. `tests/validate/VECTOR/flow-expectations/` holds the expected records. validateflow takes the checksum of the whole buffer, so the tests use only the cases with no row padding (rows of a multiple of 4 bytes). `make_vectors.py --check` compares each buffer checksum in these files with the reference model.
 
 Ubuntu 24.04 has no package for gst-devtools. To build `gst-validate-1.0` (about 10 seconds) and run the validateflow tests:
@@ -287,10 +323,11 @@ If NEON is unavailable, the plugin falls back to scalar paths automatically.
 |-- gstgray16norm.c       # GRAY8 and RGB output implementation
 |-- gstgray16window.c     # GRAY16 -> GRAY8 bit-window extractor
 |-- gstgray16color.c      # direct GRAY16 -> RGB via LUT
+|-- gstgray16filter.[ch]  # base class: caps, DMABuf and buffer allocation
 |-- gray16kernels.[ch]    # pixel kernels: C and SIMD versions
 |-- lut_gen.py            # palette LUT header generator
 |-- tests/
-|   |-- check/            # GstCheck kernel, element, caps and vector tests
+|   |-- check/            # GstCheck kernel, element, caps, vector and DMABuf tests
 |   |-- vectors/          # test vectors and their reference model
 |   |-- validate/         # validateflow tests and expectation files
 |   |-- validate.sh       # run the validateflow tests

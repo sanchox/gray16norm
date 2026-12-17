@@ -80,6 +80,72 @@ jobs:
         if: ${{ !matrix.sanitize && matrix.simd == 1 }}
         run: make test-python test-build
 
+  dmabuf:
+    name: dmabuf (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    env:
+      GRAY16_REQUIRE_TOOLS: 1
+      GRAY16_REQUIRE_DMABUF: 1
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-tools gstreamer1.0-plugins-base \
+            gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+            python3-numpy python3-matplotlib
+
+      # Virtual camera (vivid), V4L2 encoder (vicodec) and display (vkms)
+      - name: Load the virtual devices
+        run: |
+          uname -r
+          sudo modprobe vivid
+          sudo modprobe vicodec
+          sudo modprobe vkms
+          sudo chmod a+rw /dev/video* /dev/dri/card* /dev/dma_heap/system
+          ls -l /dev/video* /dev/dri /dev/dma_heap
+          grep -H . /sys/class/video4linux/*/name
+
+      - name: Build
+        run: make
+
+      - name: Unit, element and DMABuf tests
+        run: make check
+
+  gstreamer-1-26:
+    name: test (Debian 13, GStreamer 1.26)
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    env:
+      GRAY16_REQUIRE_TOOLS: 1
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential pkg-config ca-certificates git \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-tools gstreamer1.0-plugins-base \
+            gstreamer1.0-plugins-bad \
+            python3 python3-numpy python3-matplotlib
+          pkg-config --modversion gstreamer-1.0
+
+      - uses: actions/checkout@v5
+
+      - name: Build
+        run: make
+
+      - name: Unit and element tests
+        run: make check
+
   instructions:
     name: instruction count (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}

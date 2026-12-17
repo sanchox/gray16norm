@@ -4,7 +4,7 @@ PKG_CONFIG  ?= pkg-config
 # Plugin name (output .so)
 TARGET      ?= libgstgray16norm.so
 SRC         := gstgray16norm.c gstgray16window.c gstgray16color.c gstgray16plugin.c \
-               gray16kernels.c
+               gstgray16filter.c gray16kernels.c
 OBJ         := $(SRC:.c=.o)
 
 # Mandatory LUT headers (generated at build time)
@@ -15,8 +15,7 @@ LUT_HEADERS := \
   gray16_to_rgb_lut_jet.h \
   gray16_to_rgb_lut_prism.h
 
-# Dependencies
-# Add gstreamer-allocators-1.0 to enable DMABuf allocator usage at runtime
+# Dependencies (gstreamer-allocators-1.0: DMABuf memory)
 GST_DEPS    ?= gstreamer-1.0 gstreamer-video-1.0 gstreamer-allocators-1.0
 
 # Flags
@@ -66,9 +65,11 @@ $(TARGET): $(OBJ)
 	$(CC) $(ALL_CFLAGS) -c $< -o $@
 
 # Ensure LUTs are present before compiling elements that use them
-gstgray16norm.o: $(LUT_HEADERS) gray16kernels.h
-gstgray16color.o: $(LUT_HEADERS)
-gstgray16window.o gray16kernels.o: gray16kernels.h
+gstgray16norm.o: $(LUT_HEADERS) gray16kernels.h gstgray16filter.h
+gstgray16color.o: $(LUT_HEADERS) gstgray16filter.h
+gstgray16window.o: gray16kernels.h gstgray16filter.h
+gray16kernels.o: gray16kernels.h
+gstgray16filter.o: gstgray16filter.h
 
 # Generate all LUT headers when any is missing or older than lut_gen.py.
 # Grouped target (GNU make 4.3+): one run makes all headers.
@@ -109,7 +110,8 @@ CHECK_PROGS  := $(TESTS_DIR)/check/kernels \
                 $(TESTS_DIR)/check/elements/gray16color \
                 $(TESTS_DIR)/check/elements/gray16window \
                 $(TESTS_DIR)/check/elements/caps \
-                $(TESTS_DIR)/check/elements/vectors
+                $(TESTS_DIR)/check/elements/vectors \
+                $(TESTS_DIR)/check/elements/dmabuf
 
 $(TESTS_DIR)/check/kernels: $(TESTS_DIR)/check/kernels.c gray16kernels.o
 	$(CC) $(ALL_CFLAGS) $(CHECK_CFLAGS) -I. -o $@ $< gray16kernels.o \
