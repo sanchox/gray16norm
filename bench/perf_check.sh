@@ -42,6 +42,7 @@ build() {
     git -C "$root" archive "$ref" | tar -x -C "$dir"
   else
     cp "$root"/*.c "$root"/*.h "$root"/Makefile "$root"/lut_gen.py "$dir/"
+    cp -r "$root"/palettes "$dir/"
     touch "$dir"/gray16_to_rgb_lut*.h 2>/dev/null || true
   fi
   make -C "$dir" -s all

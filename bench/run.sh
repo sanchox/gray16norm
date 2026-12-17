@@ -33,6 +33,7 @@ copy_tree() {
   rm -rf "${dir:?}"
   mkdir -p "$dir/bench"
   cp "$root"/*.c "$root"/*.h "$root"/Makefile "$root"/lut_gen.py "$dir/"
+  cp -r "$root"/palettes "$dir/"
   cp "$root/bench/bench_kernels.c" "$dir/bench/"
   touch "$dir"/gray16_to_rgb_lut*.h 2>/dev/null || true
 }
