@@ -142,7 +142,9 @@ Vendor elements, from their source code (not tested on the hardware):
 
 ## LUT generation
 
-LUT headers (65,536 RGB triplets per palette) are generated automatically at build time. This ensures all palettes are available for RGB output.
+LUT headers (65,536 RGB triplets per palette) are generated automatically at build time from the palette tables in `palettes/`. The build needs Python 3 only (no NumPy, no matplotlib), so it works on old systems and in cross builds (Yocto).
+
+`palettes/NAME.txt` holds the 256 colors of a palette as 8-bit sRGB values (`round(255 * x)` of the matplotlib colormap), with its copyright holders and license. The LUT maps a 16-bit value `v` to the color `min(v * 256 // 65535, 255)`: the color that matplotlib gives for `v / 65535`. The tests compare every LUT entry with matplotlib 3.3 or later, if it is installed.
 
 Generated files and symbols:
 - `gray16_to_rgb_lut.h` -> `gray16_to_rgb` (Turbo)
@@ -161,13 +163,18 @@ python3 lut_gen.py --palette jet
 python3 lut_gen.py --palette prism
 ```
 
+To write the colors of the palette tables from matplotlib again (needs matplotlib 3.3 or later and NumPy; the comment lines stay):
+
+```bash
+python3 lut_gen.py --update-palettes
+```
+
 Notes:
-- The build requires Python 3, NumPy, and Matplotlib. Install system-wide or in a venv (e.g., `pip install numpy matplotlib`).
 - Set `GST_DEBUG=gray16norm:4` to see transform logs.
 
 ## Build and install
 
-Dependencies: GNU make, GStreamer 1.0 core and gst-plugins-base development packages (`gstreamer-1.0`, `gstreamer-video-1.0`, `gstreamer-allocators-1.0`), Python 3 with NumPy and Matplotlib 3.3 or newer (the turbo palette).
+Dependencies: GNU make, GStreamer 1.0 core and gst-plugins-base development packages (`gstreamer-1.0`, `gstreamer-video-1.0`, `gstreamer-allocators-1.0`), Python 3. The test tools also need NumPy (`tests/vectors/make_vectors.py`) and, for the palette checks, matplotlib 3.3 or newer.
 
 `CFLAGS`, `LDFLAGS` and `LDLIBS` from the environment or the command line are added to the required flags.
 
@@ -225,7 +232,7 @@ sudo chmod a+rw /dev/video* /dev/dri/card*
 GRAY16_REQUIRE_DMABUF=1 make check
 ```
 
-The workflow `.github/workflows/ci.yml` runs the tests on x86-64 and arm64 (GitHub-hosted runners), with SIMD on and off, and with sanitizers, compares the instruction counts with the previous commit (or the pull request base), and reports the coverage. It installs gst-plugins-bad, builds gst-devtools and sets `GRAY16_REQUIRE_TOOLS=1`. The `dmabuf` jobs load the virtual devices on the runners and run the real DMABuf tests. The `distro` jobs build and run `make check` (`tests/distro.sh`) in containers of Debian and Ubuntu releases with GStreamer 1.14 (Debian 10), 1.16 (Ubuntu 20.04), 1.18 (Debian 11), 1.20 (Ubuntu 22.04), 1.22 (Debian 12), 1.26 (Debian 13) and the newest (Debian unstable), on x86-64 and arm64, and Debian 12 on 32-bit ARM (QEMU) with and without NEON. These are the GStreamer versions of the NXP, Rockchip and Allwinner board support packages and distributions. If the matplotlib of the release cannot make the LUT headers (the turbo palette needs matplotlib 3.3), the job uses headers made on the runner, as in a cross build.
+The workflow `.github/workflows/ci.yml` runs the tests on x86-64 and arm64 (GitHub-hosted runners), with SIMD on and off, and with sanitizers, compares the instruction counts with the previous commit (or the pull request base), and reports the coverage. It installs gst-plugins-bad, builds gst-devtools and sets `GRAY16_REQUIRE_TOOLS=1`. The `dmabuf` jobs load the virtual devices on the runners and run the real DMABuf tests. The `distro` jobs build and run `make check` (`tests/distro.sh`) in containers of Debian and Ubuntu releases with GStreamer 1.14 (Debian 10), 1.16 (Ubuntu 20.04), 1.18 (Debian 11), 1.20 (Ubuntu 22.04), 1.22 (Debian 12), 1.26 (Debian 13) and the newest (Debian unstable), on x86-64 and arm64, and Debian 12 on 32-bit ARM (QEMU) with and without NEON. These are the GStreamer versions of the NXP, Rockchip and Allwinner board support packages and distributions. The containers have Python 3 but no NumPy and no matplotlib: the build needs Python 3 only.
 
 ## Test vectors
 
@@ -329,6 +336,8 @@ A build with NEON flags does not run on a CPU without NEON. CI tests armv7 with 
 |-- gstgray16filter.[ch]  # base class: caps and buffer allocation
 |-- gray16kernels.[ch]    # pixel kernels: C and SIMD versions
 |-- lut_gen.py            # palette LUT header generator
+|-- palettes/             # palette tables (256 colors) and their licenses
+|-- LICENSES/             # license texts of the palette tables
 |-- tests/
 |   |-- check/            # GstCheck kernel, element, caps, vector and DMABuf tests
 |   |-- vectors/          # test vectors and their reference model
@@ -357,6 +366,17 @@ English-only requirement: All documentation, comments, and commit messages must 
 ## License
 
 SPDX: LGPL-2.1-or-later. See source headers, `GST_PLUGIN_DEFINE`, and the `LICENSE` file.
+
+The palette tables in `palettes/` come from matplotlib and have their own licenses. Each file names its copyright holders and license (SPDX lines); `LICENSES/` holds the license texts. The plugin binary contains these colors (the LUT headers are made from them):
+
+| Palette | Authors | License |
+|---|---|---|
+| turbo | Anton Mikhailov, Copyright 2019 Google LLC | Apache-2.0 (`LICENSES/Apache-2.0.txt`) |
+| viridis | Nathaniel J. Smith, Stefan van der Walt, Eric Firing | CC0-1.0 (`LICENSES/CC0-1.0.txt`) |
+| magma | Nathaniel J. Smith, Stefan van der Walt | CC0-1.0 (`LICENSES/CC0-1.0.txt`) |
+| jet, prism | Copyright (c) 2012- Matplotlib Development Team; All Rights Reserved | Matplotlib license (`LICENSES/LicenseRef-Matplotlib.txt`) |
+
+The tables are 8-bit values `round(255 * x)` of the floating point colors (the 256-entry lookup tables of the matplotlib colormaps).
 
 ## Troubleshooting
 
