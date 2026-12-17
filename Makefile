@@ -75,7 +75,7 @@ gstgray16filter.o: gstgray16filter.h
 # GNU make versions; a missing header runs the generator again.
 LUT_STAMP   := lut_gen.stamp
 
-$(LUT_STAMP): lut_gen.py
+$(LUT_STAMP): lut_gen.py $(wildcard palettes/*.txt)
 	@echo "Generating LUT headers (turbo, viridis, magma, jet, prism)..."
 	@python3 lut_gen.py --all
 	@touch $@
@@ -213,5 +213,5 @@ lint:
 
 style: check-format lint
 
-# Generate LUT headers (requires python3, numpy, matplotlib)
+# Generate LUT headers (requires python3)
 generate-luts: $(LUT_HEADERS)

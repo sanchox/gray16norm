@@ -12,6 +12,7 @@ copy() {
   local d="$work/$1"
   mkdir -p "$d"
   cp "$root"/*.c "$root"/Makefile "$root"/lut_gen.py "$d/"
+  cp -r "$root"/palettes "$d/"
   for h in "$root"/*.h; do
     case "$(basename "$h")" in
       gray16_to_rgb_lut*) ;;

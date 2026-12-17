@@ -22,12 +22,15 @@ import os
 import re
 import sys
 
-import matplotlib
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
 MANIFEST = os.path.join(HERE, "vectors.txt")
 VALIDATE = os.path.join(os.path.dirname(HERE), "validate")
+
+sys.path.insert(0, ROOT)
+import lut_gen  # noqa: E402
 
 
 class XorShift:
@@ -114,10 +117,12 @@ _palettes = {}
 
 
 def palette(name):
+    """65536 colors: the palette color of index floor(256 * v / 65535),
+    as matplotlib samples a colormap of 256 colors at v / 65535"""
     if name not in _palettes:
-        t = np.linspace(0.0, 1.0, 65536, dtype=np.float64)
-        rgba = matplotlib.colormaps[name](t)
-        _palettes[name] = (rgba[:, :3] * 255.0 + 0.5).astype(np.uint8)
+        colors = np.array(lut_gen.read_palette(name), dtype=np.uint8)
+        v = np.arange(65536, dtype=np.int64)
+        _palettes[name] = colors[np.minimum(v * 256 // 65535, 255)]
     return _palettes[name]
 
 
