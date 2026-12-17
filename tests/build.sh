@@ -11,7 +11,13 @@ failed=0
 copy() {
   local d="$work/$1"
   mkdir -p "$d"
-  cp "$root"/*.c "$root"/Makefile "$root"/lut_gen.py "$root"/gray16kernels.h "$d/"
+  cp "$root"/*.c "$root"/Makefile "$root"/lut_gen.py "$d/"
+  for h in "$root"/*.h; do
+    case "$(basename "$h")" in
+      gray16_to_rgb_lut*) ;;
+      *) cp "$h" "$d/" ;;
+    esac
+  done
   if [ "${2:-}" = keep-luts ] && ls "$root"/gray16_to_rgb_lut*.h >/dev/null 2>&1; then
     cp "$root"/gray16_to_rgb_lut*.h "$d/"
     touch "$d"/gray16_to_rgb_lut*.h
