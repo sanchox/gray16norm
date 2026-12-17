@@ -296,7 +296,25 @@ input_buffer (void)
 typedef enum {
   POOL_WITH_DMABUF_ALLOCATOR,
   POOL_CHANGES_CONFIG,
+  /* As the NXP VPU encoders and the Rockchip MPP encoders: the pool has the
+   * alignment, the query has the same allocator with no params. With row
+   * padding (GstVideoAlignment), or with the address alignment only. */
+  POOL_HARDWARE_ROWS,
+  POOL_HARDWARE_ADDRESS,
 } PoolKind;
+
+/* Address alignment and row padding of the hardware pools */
+#define HW_ALIGN 4095
+#define HW_ROW_ALIGN 64
+
+static void
+hardware_alignment (const GstVideoInfo * info, GstVideoAlignment * align)
+{
+  gst_video_alignment_reset (align);
+  align->padding_right = GST_ROUND_UP_N (GST_VIDEO_INFO_WIDTH (info),
+      HW_ROW_ALIGN) - GST_VIDEO_INFO_WIDTH (info);
+  align->padding_bottom = 2;
+}
 
 static GstBufferPool *proposed_pool;
 
@@ -322,6 +340,40 @@ propose_pool (GstPad * pad, GstPadProbeInfo * info, gpointer data)
     gst_buffer_pool_config_set_allocator (config, a, NULL);
     fail_unless (gst_buffer_pool_set_config (proposed_pool, config));
     gst_object_unref (a);
+  } else if (GPOINTER_TO_INT (data) == POOL_HARDWARE_ROWS
+      || GPOINTER_TO_INT (data) == POOL_HARDWARE_ADDRESS) {
+    GstAllocator *hw = fake_dma_allocator_new ();
+    GstAllocationParams params;
+    GstVideoAlignment align;
+    GstStructure *config;
+    guint size;
+
+    gst_allocation_params_init (&params);
+    params.align = HW_ALIGN;
+    hardware_alignment (&vinfo, &align);
+    proposed_pool = gst_video_buffer_pool_new ();
+    config = gst_buffer_pool_get_config (proposed_pool);
+    gst_buffer_pool_config_set_params (config, caps, vinfo.size, 3, 0);
+    gst_buffer_pool_config_set_allocator (config, hw, &params);
+    gst_buffer_pool_config_add_option (config,
+        GST_BUFFER_POOL_OPTION_VIDEO_META);
+    if (GPOINTER_TO_INT (data) == POOL_HARDWARE_ROWS) {
+      gst_buffer_pool_config_add_option (config,
+          GST_BUFFER_POOL_OPTION_VIDEO_ALIGNMENT);
+      gst_buffer_pool_config_set_video_alignment (config, &align);
+    }
+    fail_unless (gst_buffer_pool_set_config (proposed_pool, config));
+    config = gst_buffer_pool_get_config (proposed_pool);
+    fail_unless (gst_buffer_pool_config_get_params (config, NULL, &size, NULL,
+            NULL));
+    gst_structure_free (config);
+    gst_query_add_allocation_pool (query, proposed_pool, size, 3, 0);
+    /* the hardware allocator is the only one */
+    while (gst_query_get_n_allocation_params (query) > 0)
+      gst_query_remove_nth_allocation_param (query, 0);
+    gst_query_add_allocation_param (query, hw, NULL);
+    gst_object_unref (hw);
+    return GST_PAD_PROBE_OK;
   } else {
     proposed_pool = g_object_new (changing_pool_get_type (), NULL);
     gst_object_ref_sink (proposed_pool);
@@ -471,6 +523,142 @@ GST_START_TEST (test_downstream_pool_changes_config)
 
 GST_END_TEST;
 
+/* A hardware pool (NXP VPU, Rockchip MPP): the output comes from the pool,
+ * with its row padding, and the pool keeps its address alignment */
+GST_START_TEST (test_downstream_hardware_pool)
+{
+  for (guint n = 0; n < 2 * G_N_ELEMENTS (cases); n++) {
+    const Case *c = &cases[n / 2];
+    const PoolKind kind = n % 2 ? POOL_HARDWARE_ADDRESS : POOL_HARDWARE_ROWS;
+    gchar *in_caps = sysmem_caps ("GRAY16_LE", W, H);
+    gchar *out_caps = sysmem_caps (c->format, W, H);
+    GstBuffer *in = input_buffer ();
+    gchar *want = reference_md5 (c, in);
+    GstHarness *h = harness_caps (c->factory, in_caps, out_caps);
+    GstVideoInfo info;
+    GstVideoAlignment align;
+    GstVideoMeta *meta;
+    GstBuffer *out;
+    GstStructure *config;
+    GstAllocationParams params;
+    gchar *got;
+
+    add_pool_probe (h, c->factory, kind);
+    out = gst_harness_push_and_pull (h, in);
+    fail_unless (out->pool == proposed_pool, "%s %s: not from the pool",
+        c->factory, c->format);
+    gst_video_info_set_format (&info, gst_video_format_from_string
+        (c->format), W, H);
+    if (kind == POOL_HARDWARE_ROWS) {
+      hardware_alignment (&info, &align);
+      /* GstVideoBufferPool aligns the rows to the allocation alignment */
+      for (guint k = 0; k < GST_VIDEO_MAX_PLANES; k++)
+        align.stride_align[k] = HW_ALIGN;
+      gst_video_info_align (&info, &align);
+    }
+    meta = gst_buffer_get_video_meta (out);
+    fail_unless (meta != NULL);
+    fail_unless_equals_int (meta->stride[0], GST_VIDEO_INFO_PLANE_STRIDE
+        (&info, 0));
+    config = gst_buffer_pool_get_config (proposed_pool);
+    fail_unless (gst_buffer_pool_config_get_allocator (config, NULL,
+            &params));
+    fail_unless_equals_uint64 (params.align, HW_ALIGN);
+    gst_structure_free (config);
+    got = frame_md5 (out, c->format, W, H);
+    fail_unless_equals_string (got, want);
+    g_free (got);
+    g_free (want);
+    gst_buffer_unref (out);
+    gst_harness_teardown (h);
+    gst_object_unref (proposed_pool);
+    proposed_pool = NULL;
+    g_free (in_caps);
+    g_free (out_caps);
+  }
+}
+
+GST_END_TEST;
+
+/* No downstream pool: 64-byte aligned frames */
+GST_START_TEST (test_own_pool_alignment)
+{
+  for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
+    const Case *c = &cases[i];
+    gchar *in_caps = sysmem_caps ("GRAY16_LE", W, H);
+    gchar *out_caps = sysmem_caps (c->format, W, H);
+    GstHarness *h = harness_caps (c->factory, in_caps, out_caps);
+
+    for (gint k = 0; k < 4; k++) {
+      GstBuffer *out = gst_harness_push_and_pull (h, input_buffer ());
+      GstMapInfo map;
+
+      fail_unless (gst_buffer_map (out, &map, GST_MAP_READ));
+      fail_unless ((((guintptr) map.data) & 63) == 0, "%s %s: address %p",
+          c->factory, c->format, map.data);
+      gst_buffer_unmap (out, &map);
+      gst_buffer_unref (out);
+    }
+    gst_harness_teardown (h);
+    g_free (in_caps);
+    g_free (out_caps);
+  }
+}
+
+GST_END_TEST;
+
+/* memory:DMABuf caps with format=GRAY16_LE: the form before GStreamer 1.24
+ * and of vendor elements */
+GST_START_TEST (test_legacy_dmabuf_input)
+{
+  for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
+    const Case *c = &cases[i];
+    gchar *in_caps = g_strdup_printf ("video/x-raw(memory:DMABuf),"
+        "format=GRAY16_LE,width=%d,height=%d,framerate=30/1", W, H);
+    gchar *out_caps = sysmem_caps (c->format, W, H);
+    GstBuffer *in = input_buffer ();
+    gchar *want = reference_md5 (c, in);
+    GstHarness *h = harness_caps (c->factory, in_caps, out_caps);
+    GstBuffer *out = gst_harness_push_and_pull (h, to_fake_dmabuf (in));
+    GstCaps *caps = gst_caps_from_string (in_caps);
+    GstQuery *query = gst_query_new_allocation (caps, TRUE);
+    gchar *got;
+
+    fail_unless (out != NULL);
+    got = frame_md5 (out, c->format, W, H);
+    fail_unless_equals_string (got, want);
+
+    /* upstream allocates the DMABufs: no pool, the video meta */
+    fail_unless (gst_pad_peer_query (h->srcpad, query));
+    fail_unless_equals_int (gst_query_get_n_allocation_pools (query), 0);
+    fail_unless (gst_query_find_allocation_meta (query,
+            GST_VIDEO_META_API_TYPE, NULL));
+
+    gst_query_unref (query);
+    gst_caps_unref (caps);
+    g_free (got);
+    g_free (want);
+    gst_buffer_unref (out);
+    gst_harness_teardown (h);
+    g_free (in_caps);
+    g_free (out_caps);
+  }
+}
+
+GST_END_TEST;
+
+static gboolean
+has_dma_drm_structure (GstCaps * caps)
+{
+  for (guint i = 0; i < gst_caps_get_size (caps); i++)
+    if (gst_caps_features_contains (gst_caps_get_features (caps, i),
+            GST_CAPS_FEATURE_MEMORY_DMABUF)
+        && !g_strcmp0 (gst_structure_get_string (gst_caps_get_structure (caps,
+                    i), "format"), "DMA_DRM"))
+      return TRUE;
+  return FALSE;
+}
+
 static gboolean
 has_dmabuf_structure (GstCaps * caps)
 {
@@ -526,7 +714,8 @@ GST_START_TEST (test_dma_drm_input)
   e = gst_element_factory_make ("gray16norm", NULL);
   sink = gst_element_get_static_pad (e, "sink");
   tmpl = gst_pad_get_pad_template_caps (sink);
-  fail_unless_equals_int (has_dmabuf_structure (tmpl), drm != NULL);
+  fail_unless (has_dmabuf_structure (tmpl));
+  fail_unless_equals_int (has_dma_drm_structure (tmpl), drm != NULL);
   gst_caps_unref (tmpl);
   gst_object_unref (sink);
   gst_object_unref (e);
@@ -853,6 +1042,10 @@ dmabuf_suite (void)
   TCase *fake = tcase_create ("fake");
   TCase *real = tcase_create ("real");
 
+  /* GStreamer 1.16 makes the debug category of GstDmaBufAllocator only in
+   * gst_dmabuf_allocator_new (); the fake allocator logs to it */
+  gst_object_unref (gst_dmabuf_allocator_new ());
+
   gst_debug_set_active (TRUE);
   gst_debug_set_threshold_for_name ("GST_PERFORMANCE", GST_LEVEL_LOG);
   gst_debug_add_log_function (count_copies, NULL, NULL);
@@ -864,6 +1057,9 @@ dmabuf_suite (void)
   tcase_add_test (fake, test_downstream_allocator);
   tcase_add_test (fake, test_downstream_pool);
   tcase_add_test (fake, test_downstream_pool_changes_config);
+  tcase_add_test (fake, test_downstream_hardware_pool);
+  tcase_add_test (fake, test_own_pool_alignment);
+  tcase_add_test (fake, test_legacy_dmabuf_input);
   tcase_add_test (fake, test_no_dma_output_caps);
   tcase_add_test (fake, test_dma_drm_input);
   tcase_add_test (fake, test_dma_drm_modifier_refused);
