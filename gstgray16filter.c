@@ -4,10 +4,11 @@
  *
  * Memory:
  * - Input: system memory, DMABuf memory in system-memory caps (for example
- *   v4l2src io-mode=dmabuf), and linear DMABufs in memory:DMABuf caps
- *   (format=DMA_DRM, GStreamer 1.24 or later, formats with a DRM fourcc).
- *   The CPU maps the input; GstDmaBufAllocator synchronizes the CPU access
- *   (DMA_BUF_IOCTL_SYNC).
+ *   v4l2src io-mode=dmabuf), and linear DMABufs in memory:DMABuf caps: with
+ *   format=GRAY16_LE (the form before GStreamer 1.24, and of vendor
+ *   elements), and with format=DMA_DRM (GStreamer 1.24 or later, formats
+ *   with a DRM fourcc). The CPU maps the input; GstDmaBufAllocator
+ *   synchronizes the CPU access (DMA_BUF_IOCTL_SYNC).
  * - Output: system-memory caps. The element writes into the buffers of the
  *   downstream pool (for example kmssink, v4l2 elements with io-mode mmap
  *   or dmabuf, waylandsink), or into the memory of the allocator that
@@ -119,6 +120,10 @@ template_caps (const gchar * const *formats, guint n, gboolean dma)
   for (guint i = 0; dma && i < n; i++) {
     gchar *drm = drm_format (formats[i]);
 
+    s = gst_structure_new ("video/x-raw", "format", G_TYPE_STRING, formats[i],
+        NULL);
+    gst_caps_append_structure_full (caps, s,
+        gst_caps_features_new (FEATURE_DMABUF, NULL));
     if (drm != NULL) {
       s = gst_structure_new_empty ("video/x-raw");
       gst_caps_append_structure_full (caps, map_structure (s, NULL, drm,
@@ -181,11 +186,17 @@ gst_gray16_filter_transform_caps (GstBaseTransform * trans,
     if (direction == GST_PAD_SRC) {
       gchar *drm = drm_format (sink_formats[0]);
 
-      for (guint i = 0; drm != NULL && i < n; i++)
+      for (guint i = 0; i < n; i++) {
+        const GstStructure *s = gst_caps_get_structure (caps, i);
+
         gst_caps_append_structure_full (result,
-            map_structure (gst_caps_get_structure (caps, i), NULL, drm,
-                klass->drop_colorimetry),
+            map_structure (s, sink_formats[0], NULL, klass->drop_colorimetry),
             gst_caps_features_new (FEATURE_DMABUF, NULL));
+        if (drm != NULL)
+          gst_caps_append_structure_full (result,
+              map_structure (s, NULL, drm, klass->drop_colorimetry),
+              gst_caps_features_new (FEATURE_DMABUF, NULL));
+      }
       g_free (drm);
     }
   }
@@ -252,13 +263,13 @@ gst_gray16_filter_propose_allocation (GstBaseTransform * trans,
     GstQuery * decide_query, GstQuery * query)
 {
   GstCaps *caps = NULL;
-  gboolean dma = FALSE;
+  gboolean dma;
 
   gst_query_parse_allocation (query, &caps, NULL);
-#if HAVE_DMA_DRM
-  dma = caps != NULL && gst_video_is_dma_drm_caps (caps);
-#endif
-  /* DMA_DRM caps: upstream allocates the DMABufs, so no pool */
+  dma = caps != NULL && gst_caps_get_size (caps) > 0
+      && gst_caps_features_contains (gst_caps_get_features (caps, 0),
+      FEATURE_DMABUF);
+  /* DMABuf caps: upstream allocates the DMABufs, so no pool */
   if (!dma && !GST_BASE_TRANSFORM_CLASS (gst_gray16_filter_parent_class)->
       propose_allocation (trans, decide_query, query))
     return FALSE;
@@ -327,15 +338,31 @@ gst_gray16_filter_decide_allocation (GstBaseTransform * trans,
   }
 
   if (pool != NULL) {
-    /* Write into the downstream buffers. Keep the allocator of the pool if
-     * downstream proposes no allocator. */
-    if (allocator == NULL) {
-      GstStructure *config = gst_buffer_pool_get_config (pool);
+    GstStructure *config = gst_buffer_pool_get_config (pool);
+    GstAllocator *pool_allocator = NULL;
+    GstAllocationParams pool_params;
 
-      gst_buffer_pool_config_get_allocator (config, &allocator, &params);
-      if (allocator != NULL)
-        gst_object_ref (allocator);
-      gst_structure_free (config);
+    /* Write into the downstream buffers, in the memory of the pool: keep
+     * the allocator of the pool if downstream proposes none. With the same
+     * allocator, keep the stricter params of the pool: hardware pools
+     * (NXP VPU, Rockchip MPP) put the alignment only there. */
+    gst_buffer_pool_config_get_allocator (config, &pool_allocator,
+        &pool_params);
+    if (pool_allocator != NULL)
+      gst_object_ref (pool_allocator);
+    gst_structure_free (config);
+    if (allocator == NULL) {
+      allocator = pool_allocator;
+      params = pool_params;
+    } else {
+      if (allocator == pool_allocator) {
+        params.flags |= pool_params.flags;
+        params.align = MAX (params.align, pool_params.align);
+        params.prefix = MAX (params.prefix, pool_params.prefix);
+        params.padding = MAX (params.padding, pool_params.padding);
+      }
+      if (pool_allocator != NULL)
+        gst_object_unref (pool_allocator);
     }
     ok = configure_pool (pool, outcaps, size, min, max, allocator, &params);
     if (ok) {
@@ -348,6 +375,9 @@ gst_gray16_filter_decide_allocation (GstBaseTransform * trans,
     }
   }
   if (pool == NULL) {
+    /* 64-byte aligned frames: DMA engines that read system memory need it
+     * (the Rockchip RGA copies frames that are not 16-byte aligned) */
+    params.align = MAX (params.align, 63);
     pool = gst_video_buffer_pool_new ();
     ok = configure_pool (pool, outcaps, size, min, max, allocator, &params);
     GST_INFO_OBJECT (trans, "output: own pool, allocator %" GST_PTR_FORMAT,

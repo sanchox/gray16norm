@@ -37,17 +37,31 @@ update() {
   ! grep -q '^E:\|^Err:' /tmp/apt.log
 }
 
-if ! update; then
-  echo "[distro] package servers refuse ${PRETTY_NAME}: using the archive"
-  archive_sources
-  update
+install_packages() {
+  apt-get install -y --no-install-recommends \
+    build-essential pkg-config ca-certificates \
+    libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+    gstreamer1.0-tools gstreamer1.0-plugins-base \
+    gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+    python3 python3-numpy python3-matplotlib
+}
+
+# Remove the security and updates sources (one-line format only)
+drop_update_sources() {
+  sed -i -e '/security/d' -e '/-updates/d' /etc/apt/sources.list 2>/dev/null || true
+}
+
+# A release that moves to the archive can fail in update or in install
+if ! { update && install_packages; }; then
+  echo "[distro] package servers refuse ${PRETTY_NAME}: without updates"
+  drop_update_sources
+  if ! { update && install_packages; }; then
+    echo "[distro] package servers refuse ${PRETTY_NAME}: using the archive"
+    archive_sources
+    update
+    install_packages
+  fi
 fi
-apt-get install -y --no-install-recommends \
-  build-essential pkg-config ca-certificates \
-  libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
-  gstreamer1.0-tools gstreamer1.0-plugins-base \
-  gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
-  python3 python3-numpy python3-matplotlib
 
 echo "[distro] system: ${PRETTY_NAME} ($(uname -m))"
 echo "[distro] GStreamer: $(pkg-config --modversion gstreamer-1.0)"

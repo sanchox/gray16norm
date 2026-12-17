@@ -114,8 +114,8 @@ GST_DEBUG=gray16window:4 gst-inspect-1.0 gray16window
 
 The elements process the pixels on the CPU. They take and give DMABuf memory, so a pipeline can stay zero-copy from a camera to an encoder or a display:
 
-- Input: DMABuf memory in system-memory caps (for example `v4l2src io-mode=dmabuf`). With GStreamer 1.26 or later, also `video/x-raw(memory:DMABuf),format=DMA_DRM,drm-format="R16 "` caps (GStreamer 1.24 has no DRM fourcc for GRAY16_LE). Only linear DMABufs (no DRM modifier): the CPU reads the pixels. GStreamer synchronizes the CPU access to DMABufs.
-- Output: system-memory caps. The element writes into the buffers of the downstream pool (for example `kmssink`, V4L2 encoders and sinks with `io-mode` mmap or dmabuf, `waylandsink`), or into the memory of the allocator that downstream proposes (for example the udmabuf allocator of `glupload` and `gtk4paintablesink` in GStreamer 1.28). The output is in DMABuf memory if downstream gives DMABufs.
+- Input: DMABuf memory in system-memory caps (for example `v4l2src io-mode=dmabuf`), and `video/x-raw(memory:DMABuf),format=GRAY16_LE` caps (the form before GStreamer 1.24, and of vendor elements). With GStreamer 1.26 or later, also `video/x-raw(memory:DMABuf),format=DMA_DRM,drm-format="R16 "` caps (GStreamer 1.24 has no DRM fourcc for GRAY16_LE). Only linear DMABufs (no DRM modifier): the CPU reads the pixels. GStreamer synchronizes the CPU access to DMABufs.
+- Output: system-memory caps. The element writes into the buffers of the downstream pool (for example `kmssink`, V4L2 encoders and sinks with `io-mode` mmap or dmabuf, `waylandsink`, the NXP `vpuenc_*` and `imxvideoconvert_*` elements, the Rockchip `mpp*enc` encoders), or into the memory of the allocator that downstream proposes (for example the udmabuf allocator of `glupload` and `gtk4paintablesink` in GStreamer 1.28). The output is in DMABuf memory if downstream gives DMABufs. The element keeps the row padding and the address alignment of the downstream pool. Its own pool gives 64-byte aligned frames (the Rockchip RGA copies frames that are not 16-byte aligned).
 
 Example (camera to V4L2 encoder, no copies: the encoder gives its buffers):
 
@@ -128,6 +128,17 @@ gst-launch-1.0 v4l2src io-mode=dmabuf ! video/x-raw,format=GRAY16_LE ! \
 With `output-io-mode=dmabuf-import`, a V4L2 encoder gives no buffers and needs DMABuf input; use `mmap` or `dmabuf`.
 
 CPU access to DMABufs can be slow on some systems (uncached memory). Measure on the target device.
+
+Vendor elements, from their source code (not tested on the hardware):
+
+| Platform | Element | Formats of these elements that the elements here give | Buffers |
+|---|---|---|---|
+| NXP i.MX (imx-gst1.0-plugin) | `vpuenc_*` | i.MX 8M Mini (H1) and 8M Plus (VC8000E): `RGBx`, `BGRx`, `RGBA`, `BGRA`, `RGB16`, `BGR16`, `RGB15`; other encoders: YUV only | proposes a VPU pool (contiguous memory, aligned rows); copies other memory |
+| NXP i.MX | `imxvideoconvert_g2d`, `imxvideoconvert_pxp` | the formats of the G2D or the PXP | proposes its pool; copies memory that is not contiguous or not aligned |
+| Rockchip (gstreamer-rockchip) | `mpph264enc`, `mpph265enc` | `RGB`, `BGR`, `RGBx`, `BGRx`, `RGBA`, `BGRA`, `RGB16`, `BGR16`; no GRAY8 | proposes an MPP pool (DMABuf, aligned rows); imports aligned DMABufs, else copies |
+| Rockchip | `rgavideoconvert` | `RGB`, `BGR`, `RGBx`, `BGRx`, `RGBA`, `BGRA`, `BGR16`; no GRAY8 | no pool; copies frames that are not 16-byte aligned |
+| Allwinner (mainline) | `kmssink` (sun4i-drm) | the RGB formats of the display | proposes dumb buffers (tested with vkms) |
+| Allwinner H3 (gst-plugin-cedar) | `cedar_h264enc` | NV12 only | no pool; always copies |
 
 ## LUT generation
 
@@ -214,7 +225,7 @@ sudo chmod a+rw /dev/video* /dev/dri/card*
 GRAY16_REQUIRE_DMABUF=1 make check
 ```
 
-The workflow `.github/workflows/ci.yml` runs the tests on x86-64 and arm64 (GitHub-hosted runners), with SIMD on and off, and with sanitizers, compares the instruction counts with the previous commit (or the pull request base), and reports the coverage. It installs gst-plugins-bad, builds gst-devtools and sets `GRAY16_REQUIRE_TOOLS=1`. The `dmabuf` jobs load the virtual devices on the runners and run the real DMABuf tests. A Debian 13 container job runs `make check` with GStreamer 1.26 (DMA_DRM caps for GRAY16_LE).
+The workflow `.github/workflows/ci.yml` runs the tests on x86-64 and arm64 (GitHub-hosted runners), with SIMD on and off, and with sanitizers, compares the instruction counts with the previous commit (or the pull request base), and reports the coverage. It installs gst-plugins-bad, builds gst-devtools and sets `GRAY16_REQUIRE_TOOLS=1`. The `dmabuf` jobs load the virtual devices on the runners and run the real DMABuf tests. The `distro` jobs build and run `make check` (`tests/distro.sh`) in containers of Debian and Ubuntu releases with GStreamer 1.14 (Debian 10), 1.16 (Ubuntu 20.04), 1.18 (Debian 11), 1.20 (Ubuntu 22.04), 1.22 (Debian 12), 1.26 (Debian 13) and the newest (Debian unstable), on x86-64 and arm64, and Debian 12 on 32-bit ARM (QEMU) with and without NEON. These are the GStreamer versions of the NXP, Rockchip and Allwinner board support packages and distributions. If the matplotlib of the release cannot make the LUT headers (the turbo palette needs matplotlib 3.3), the job uses headers made on the runner, as in a cross build.
 
 ## Test vectors
 
@@ -225,11 +236,7 @@ Vectors: all 65536 input values, a ramp with an odd width, 12-bit sensor noise, 
 Three tests use the vectors:
 
 - GstHarness (`make check`): all cases, MD5 of each frame. Input rows have different strides and padding.
-- `videocodectestsink` from gst-plugins-bad (`make check`): the MD5 of all frames of a case, as for codec conformance tests, for all 180 cases. This sink takes YUV formats only. A usual RGB to YUV conversion loses data (over all 2^24 colors, RGB to Y444 gives 2.7 million values with limited range, 4.0 million with full range), so the test uses conversions with no loss:
-  - Rows of a multiple of 16 bytes (112 cases): the output bytes are read as Y42B with a width of R/2, where R is the row size in bytes. Y42B then has no row padding, and the sink hashes all output bytes in order, alpha included.
-  - GRAY8 (24 cases): `videoconvert` to Y444 (Y is the gray value, U and V are 128).
-  - RGB formats (44 cases): `videoconvert` to planar GBR (no color matrix), read as Y444, which has the same layout. The checksum covers G, B and R; it has no alpha. `videoconvert` extends 5 and 6 bit values by bit replication.
-  `make_vectors.py` writes the method and the expected checksum of each case.
+- `videocodectestsink` from gst-plugins-bad 1.20 or later (`make check`): the MD5 of all frames of a case, as for codec conformance tests, for all 180 cases. This sink takes YUV formats only (I420 in all versions). A usual RGB to YUV conversion loses data (over all 2^24 colors, RGB to Y444 gives 2.7 million values with limited range, 4.0 million with full range), and `videoconvert` can change between versions (GStreamer 1.28 changed GRAY8 to Y444). So the test uses no conversion: `rawvideoparse` reads the output rows (R visible bytes, stride S, H rows) as I420 with a width of R and the stride S for all planes. The Y plane starts at the first row and covers every output byte, alpha included; the U and V planes start at row H/2, so that the frame size of `rawvideoparse` (from the last plane) is the size of the output frame. `make_vectors.py` writes the method and the expected checksum of each case.
 - validateflow from gst-devtools (`make test-validate`): `tests/validate/VECTOR.validatetest` sends a vector through all cases (`tee`) and records the events and buffers on the source pad of each element: caps, segment, timestamps, flags, metas and the MD5 of each buffer. `tests/validate/VECTOR/flow-expectations/` holds the expected records. validateflow takes the checksum of the whole buffer, so the tests use only the cases with no row padding (rows of a multiple of 4 bytes). `make_vectors.py --check` compares each buffer checksum in these files with the reference model.
 
 Ubuntu 24.04 has no package for gst-devtools. To build `gst-validate-1.0` (about 10 seconds) and run the validateflow tests:
