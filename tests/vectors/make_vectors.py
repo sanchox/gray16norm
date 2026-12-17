@@ -239,54 +239,27 @@ def md5(data):
     return hashlib.md5(data).hexdigest()
 
 
-def unpack_rgb(frame, fmt):
-    """Packed output frame -> (h, w, 3) uint8 R, G, B, as videoconvert
-    unpacks it (5 and 6 bit values are extended by bit replication)"""
-    h = frame.shape[0]
-    if fmt in ("RGB", "BGR"):
-        px = frame.reshape(h, -1, 3)
-        return px if fmt == "RGB" else px[..., ::-1]
-    if fmt in ("RGBx", "RGBA"):
-        return frame.reshape(h, -1, 4)[..., :3]
-    if fmt in ("BGRx", "BGRA"):
-        return frame.reshape(h, -1, 4)[..., 2::-1]
-    p = frame.view("<u2").astype(np.uint32)
-    if fmt == "RGB16":
-        r, g, b = (p >> 11) & 31, (p >> 5) & 63, p & 31
-    elif fmt == "BGR16":
-        b, g, r = (p >> 11) & 31, (p >> 5) & 63, p & 31
-    else:
-        r, g, b = (p >> 10) & 31, (p >> 5) & 31, p & 31
-    r = (r << 3) | (r >> 2)
-    b = (b << 3) | (b >> 2)
-    g = (g << 2) | (g >> 4) if fmt != "RGB15" else (g << 3) | (g >> 2)
-    return np.stack([r, g, b], -1).astype(np.uint8)
-
-
-def sink_checksum(frames, fmt):
+def sink_checksum(frames):
     """(method, MD5) for videocodectestsink, which takes YUV formats only.
 
-    y42b: rows of a multiple of 16 bytes. The output bytes are read as
-      Y42B with no row padding: the checksum covers all bytes in order.
-    gray-y444: GRAY8 through videoconvert to Y444 (Y = gray, U = V = 128).
-    gbr-y444: RGB formats through videoconvert to planar GBR, read as Y444
-      (same layout). The checksum covers the G, B and R planes; no alpha.
+    rows-i420: the output rows (R visible bytes, stride S, H rows) are read
+    as I420 with a width of R. All planes have the stride S: the Y plane
+    starts at the first row, the U and V planes at row H / 2, so that the
+    last plane ends at the end of the frame (rawvideoparse takes the frame
+    size from the last plane). The sink hashes the Y plane (all visible
+    bytes), then the U and V planes (the first (R + 1) / 2 bytes of the
+    last (H + 1) / 2 rows). No conversion: the checksum covers every byte,
+    alpha too.
     """
     h = hashlib.md5()
-    if frames[0].shape[1] % 16 == 0:
-        for f in frames:
-            h.update(f.tobytes())
-        return "y42b", h.hexdigest()
-    if fmt == "GRAY8":
-        for f in frames:
-            h.update(f.tobytes())
-            h.update(bytes([128]) * (2 * f.size))
-        return "gray-y444", h.hexdigest()
     for f in frames:
-        rgb = unpack_rgb(f, fmt)
-        for c in (1, 2, 0):
-            h.update(np.ascontiguousarray(rgb[..., c]).tobytes())
-    return "gbr-y444", h.hexdigest()
+        rows, row_bytes = f.shape
+        chroma = np.ascontiguousarray(
+            f[rows // 2:, :(row_bytes + 1) // 2]).tobytes()
+        h.update(f.tobytes())
+        h.update(chroma)
+        h.update(chroma)
+    return "rows-i420", h.hexdigest()
 
 
 def manifest(inputs, out):
@@ -308,7 +281,7 @@ def manifest(inputs, out):
         for i, (launch, fmt) in enumerate(CASES):
             frames = out[name, i]
             each = ",".join(md5(f.tobytes()) for f in frames)
-            method, sink = sink_checksum(frames, fmt)
+            method, sink = sink_checksum(frames)
             lines.append(f"case {name} | {launch} | {fmt} | {each} | "
                          f"{method} {sink}")
     return "\n".join(lines) + "\n"

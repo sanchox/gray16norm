@@ -6,13 +6,14 @@
  *
  * test_harness: MD5 of the visible bytes of each output frame (GstHarness).
  * test_videocodectestsink: checksum of all output frames, computed by the
- *   videocodectestsink element (gst-plugins-bad). This sink takes YUV
- *   formats only; the manifest gives the method for each case:
- *   y42b: the output bytes are read as Y42B with a width of row / 2. Rows
- *     are a multiple of 16 bytes, so Y42B has no row padding.
- *   gray-y444: GRAY8 through videoconvert to Y444 (no loss).
- *   gbr-y444: RGB formats through videoconvert to planar GBR (no loss),
- *     read as Y444, which has the same layout.
+ *   videocodectestsink element (gst-plugins-bad 1.20 or later). This sink
+ *   takes YUV formats only (I420 in all versions). Method rows-i420: the
+ *   output rows (R visible bytes, stride S, H rows) are read as I420 with
+ *   a width of R and the stride S for all planes. The Y plane starts at
+ *   the first row and covers every visible byte; the U and V planes start
+ *   at row H / 2, so that the last plane ends at the end of the frame
+ *   (rawvideoparse takes the frame size from the last plane). No
+ *   conversion.
  *
  * VECTORS_DIR overrides the directory (default tests/vectors).
  * GRAY16_REQUIRE_TOOLS=1 makes a missing videocodectestsink a failure.
@@ -278,16 +279,14 @@ GST_START_TEST (test_videocodectestsink)
     const gint row = v->width * GST_VIDEO_FORMAT_INFO_PSTRIDE (finfo, 0);
     gchar *tail, *desc, *sum;
 
-    if (!strcmp (c->sink_method, "y42b")) {
-      fail_unless (row % 16 == 0, "%s: row of %d bytes", c->vector, row);
-      tail = g_strdup_printf ("rawvideoparse use-sink-caps=false format=y42b "
-          "width=%d height=%d framerate=30/1", row / 2, v->height);
-    } else if (!strcmp (c->sink_method, "gray-y444")) {
-      tail = g_strdup ("videoconvert ! video/x-raw,format=Y444");
-    } else if (!strcmp (c->sink_method, "gbr-y444")) {
-      tail = g_strdup_printf ("videoconvert ! video/x-raw,format=GBR ! "
-          "rawvideoparse use-sink-caps=false format=y444 width=%d height=%d "
-          "framerate=30/1", v->width, v->height);
+    if (!strcmp (c->sink_method, "rows-i420")) {
+      const gint stride = GST_ROUND_UP_4 (row);
+      const gint chroma = stride * (v->height / 2);
+      tail = g_strdup_printf ("rawvideoparse use-sink-caps=false format=i420 "
+          "width=%d height=%d plane-strides=<%d,%d,%d> "
+          "plane-offsets=<0,%d,%d> frame-size=%d framerate=30/1", row,
+          v->height, stride, stride, stride, chroma, chroma,
+          stride * v->height);
     } else {
       fail ("unknown method %s", c->sink_method);
       continue;
