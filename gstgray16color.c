@@ -27,6 +27,7 @@
 #include "gray16_to_rgb_lut_magma.h"     /* gray16_to_rgb_magma */
 #include "gray16_to_rgb_lut_jet.h"       /* gray16_to_rgb_jet */
 #include "gray16_to_rgb_lut_prism.h"     /* gray16_to_rgb_prism */
+#include "gstgray16filter.h"
 
 GST_DEBUG_CATEGORY_STATIC (gst_gray16color_debug);
 #define GST_CAT_DEFAULT gst_gray16color_debug
@@ -40,7 +41,7 @@ typedef enum {
 } GstGray16ColorPalette;
 
 typedef struct _GstGray16Color {
-  GstVideoFilter parent;
+  GstGray16Filter parent;
 
   GstVideoInfo in_info;
   GstVideoInfo out_info;
@@ -58,7 +59,7 @@ typedef struct _GstGray16Color {
 } GstGray16Color;
 
 typedef struct _GstGray16ColorClass {
-  GstVideoFilterClass parent_class;
+  GstGray16FilterClass parent_class;
 } GstGray16ColorClass;
 
 #define GST_TYPE_GRAY16COLOR            (gst_gray16color_get_type())
@@ -67,25 +68,13 @@ typedef struct _GstGray16ColorClass {
 #define GST_IS_GRAY16COLOR(obj)         (G_TYPE_CHECK_INSTANCE_TYPE((obj),GST_TYPE_GRAY16COLOR))
 #define GST_IS_GRAY16COLOR_CLASS(klass) (G_TYPE_CHECK_CLASS_TYPE((klass),GST_TYPE_GRAY16COLOR))
 
-G_DEFINE_TYPE (GstGray16Color, gst_gray16color, GST_TYPE_VIDEO_FILTER);
+G_DEFINE_TYPE (GstGray16Color, gst_gray16color, GST_TYPE_GRAY16_FILTER);
 
-/* --- pad templates --- */
+/* --- output formats --- */
 
-static GstStaticPadTemplate sink_tmpl =
-GST_STATIC_PAD_TEMPLATE (
-    "sink",
-    GST_PAD_SINK,
-    GST_PAD_ALWAYS,
-    GST_STATIC_CAPS ("video/x-raw, format=(string)GRAY16_LE")
-);
-
-static GstStaticPadTemplate src_tmpl =
-GST_STATIC_PAD_TEMPLATE (
-    "src",
-    GST_PAD_SRC,
-    GST_PAD_ALWAYS,
-    GST_STATIC_CAPS ("video/x-raw, format=(string){ RGBx, BGRx, RGBA, BGRA, RGB16, BGR16, RGB15 }")
-);
+static const gchar *const src_formats[] = {
+  "RGBx", "BGRx", "RGBA", "BGRA", "RGB16", "BGR16", "RGB15"
+};
 
 /* --- properties --- */
 enum {
@@ -268,68 +257,6 @@ gst_gray16color_transform_frame (GstVideoFilter *vf, GstVideoFrame *inframe, Gst
   return GST_FLOW_OK;
 }
 
-static GstCaps *
-gst_gray16color_transform_caps (GstBaseTransform *trans, GstPadDirection direction,
-                                GstCaps *caps, GstCaps *filter)
-{
-  if (gst_caps_is_any (caps)) {
-    GstCaps *tmpl = (direction == GST_PAD_SINK)
-      ? gst_static_pad_template_get_caps (&src_tmpl)
-      : gst_static_pad_template_get_caps (&sink_tmpl);
-    if (filter) {
-      GstCaps *intersection = gst_caps_intersect_full (tmpl, filter, GST_CAPS_INTERSECT_FIRST);
-      gst_caps_unref (tmpl);
-      return intersection;
-    }
-    return tmpl;
-  }
-  if (gst_caps_is_empty (caps))
-    return gst_caps_new_empty ();
-
-  GstCaps *result = gst_caps_new_empty();
-  const guint n = gst_caps_get_size (caps);
-  for (guint i = 0; i < n; i++) {
-    const GstStructure *s = gst_caps_get_structure (caps, i);
-    if (direction == GST_PAD_SINK) {
-      /* From sink (GRAY16_LE) to src: advertise all supported colors */
-      static const char *fmts[] = {"RGBx","BGRx","RGBA","BGRA","RGB16","BGR16","RGB15"};
-      for (guint k=0;k<G_N_ELEMENTS(fmts);k++) {
-        GstStructure *sc = gst_structure_copy (s);
-        gst_structure_set (sc, "format", G_TYPE_STRING, fmts[k], NULL);
-        /* Drop YUV-specific fields that should not appear on RGB outputs. */
-        gst_structure_remove_field (sc, "colorimetry");
-        gst_structure_remove_field (sc, "chroma-site");
-        gst_structure_remove_field (sc, "range");
-        gst_caps_append_structure (result, sc);
-      }
-    } else {
-      GstStructure *s2 = gst_structure_copy (s);
-      gst_structure_set (s2, "format", G_TYPE_STRING, "GRAY16_LE", NULL);
-      /* GRAY16 caps should not carry YUV colorimetry/chroma metadata. */
-      gst_structure_remove_field (s2, "colorimetry");
-      gst_structure_remove_field (s2, "chroma-site");
-      gst_structure_remove_field (s2, "range");
-      gst_caps_append_structure (result, s2);
-    }
-  }
-
-  /* Duplicate caps with memory:DMABuf to advertise DMABuf capability */
-  GstCaps *dmabuf_caps = gst_caps_copy (result);
-  const guint m = gst_caps_get_size (dmabuf_caps);
-  for (guint i = 0; i < m; i++) {
-    gst_caps_set_features (dmabuf_caps, i,
-        gst_caps_features_new ("memory:DMABuf", NULL));
-  }
-  GstCaps *merged = gst_caps_merge (result, dmabuf_caps);
-
-  if (filter) {
-    GstCaps *intersection = gst_caps_intersect_full (merged, filter, GST_CAPS_INTERSECT_FIRST);
-    gst_caps_unref (merged);
-    return intersection;
-  }
-  return merged;
-}
-
 static void gst_gray16color_set_property (GObject *object, guint prop_id, const GValue *value, GParamSpec *pspec)
 {
   GstGray16Color *self = GST_GRAY16COLOR (object);
@@ -403,7 +330,6 @@ static void gst_gray16color_class_init (GstGray16ColorClass *klass)
 {
   GObjectClass *gobject_class = G_OBJECT_CLASS (klass);
   GstElementClass *element_class = GST_ELEMENT_CLASS (klass);
-  GstBaseTransformClass *bt_class = GST_BASE_TRANSFORM_CLASS (klass);
   GstVideoFilterClass *vf_class = GST_VIDEO_FILTER_CLASS (klass);
 
   gobject_class->finalize = gst_gray16color_finalize;
@@ -415,10 +341,9 @@ static void gst_gray16color_class_init (GstGray16ColorClass *klass)
     "Maps GRAY16_LE to color formats via 16-bit LUT without normalization",
     "GstGray16Norm Project");
 
-  gst_element_class_add_static_pad_template (element_class, &sink_tmpl);
-  gst_element_class_add_static_pad_template (element_class, &src_tmpl);
+  gst_gray16_filter_class_set_formats (GST_GRAY16_FILTER_CLASS (klass),
+      src_formats, G_N_ELEMENTS (src_formats), TRUE);
 
-  bt_class->transform_caps = gst_gray16color_transform_caps;
   vf_class->set_info = gst_gray16color_set_info;
   vf_class->transform_frame = gst_gray16color_transform_frame;
 

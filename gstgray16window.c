@@ -20,6 +20,7 @@
 #include <stdint.h>
 
 #include "gray16kernels.h"
+#include "gstgray16filter.h"
 
 #ifndef PACKAGE
 #define PACKAGE "gray16norm"
@@ -29,13 +30,13 @@ GST_DEBUG_CATEGORY_STATIC (gst_gray16window_debug);
 #define GST_CAT_DEFAULT gst_gray16window_debug
 
 typedef struct _GstGray16Window {
-  GstVideoFilter parent;
+  GstGray16Filter parent;
   GstVideoInfo in_info;
   GstVideoInfo out_info;
 } GstGray16Window;
 
 typedef struct _GstGray16WindowClass {
-  GstVideoFilterClass parent_class;
+  GstGray16FilterClass parent_class;
 } GstGray16WindowClass;
 
 #define GST_TYPE_GRAY16WINDOW            (gst_gray16window_get_type())
@@ -44,24 +45,10 @@ typedef struct _GstGray16WindowClass {
 #define GST_IS_GRAY16WINDOW(obj)         (G_TYPE_CHECK_INSTANCE_TYPE((obj),GST_TYPE_GRAY16WINDOW))
 #define GST_IS_GRAY16WINDOW_CLASS(klass) (G_TYPE_CHECK_CLASS_TYPE((klass),GST_TYPE_GRAY16WINDOW))
 
-G_DEFINE_TYPE (GstGray16Window, gst_gray16window, GST_TYPE_VIDEO_FILTER);
+G_DEFINE_TYPE (GstGray16Window, gst_gray16window, GST_TYPE_GRAY16_FILTER);
 
-/* Pad templates */
-static GstStaticPadTemplate sink_tmpl =
-GST_STATIC_PAD_TEMPLATE (
-    "sink",
-    GST_PAD_SINK,
-    GST_PAD_ALWAYS,
-    GST_STATIC_CAPS ("video/x-raw, format=(string)GRAY16_LE")
-);
-
-static GstStaticPadTemplate src_tmpl =
-GST_STATIC_PAD_TEMPLATE (
-    "src",
-    GST_PAD_SRC,
-    GST_PAD_ALWAYS,
-    GST_STATIC_CAPS ("video/x-raw, format=(string)GRAY8")
-);
+/* Output formats */
+static const gchar *const src_formats[] = { "GRAY8" };
 
 static gboolean
 gst_gray16window_set_info (GstVideoFilter * vfilter,
@@ -143,83 +130,22 @@ gst_gray16window_transform_frame (GstVideoFilter * vfilter,
   return GST_FLOW_OK;
 }
 
-static GstCaps *
-gst_gray16window_transform_caps (GstBaseTransform * trans,
-                                 GstPadDirection direction,
-                                 GstCaps * caps,
-                                 GstCaps * filter)
-{
-  if (gst_caps_is_any (caps)) {
-    GstCaps *tmpl;
-    if (direction == GST_PAD_SINK) {
-      tmpl = gst_static_pad_template_get_caps (&src_tmpl);
-    } else {
-      tmpl = gst_static_pad_template_get_caps (&sink_tmpl);
-    }
-    if (filter) {
-      GstCaps *intersection = gst_caps_intersect_full (tmpl, filter,
-          GST_CAPS_INTERSECT_FIRST);
-      gst_caps_unref (tmpl);
-      return intersection;
-    }
-    return tmpl;
-  }
-
-  if (gst_caps_is_empty (caps))
-    return gst_caps_new_empty ();
-
-  GstCaps *result = gst_caps_new_empty ();
-  const guint n = gst_caps_get_size (caps);
-  for (guint i = 0; i < n; i++) {
-    const GstStructure *s = gst_caps_get_structure (caps, i);
-    if (direction == GST_PAD_SINK) {
-      GstStructure *s_out = gst_structure_copy (s);
-      gst_structure_set (s_out, "format", G_TYPE_STRING, "GRAY8", NULL);
-      gst_caps_append_structure (result, s_out);
-    } else {
-      GstStructure *s_in = gst_structure_copy (s);
-      gst_structure_set (s_in, "format", G_TYPE_STRING, "GRAY16_LE", NULL);
-      gst_caps_append_structure (result, s_in);
-    }
-  }
-  /* Also advertise DMABuf variants */
-  GstCaps *dmabuf_caps = gst_caps_copy (result);
-  const guint m = gst_caps_get_size (dmabuf_caps);
-  for (guint i = 0; i < m; i++) {
-    gst_caps_set_features (dmabuf_caps, i,
-        gst_caps_features_new ("memory:DMABuf", NULL));
-  }
-  GstCaps *merged = gst_caps_merge (result, dmabuf_caps);
-
-  if (filter) {
-    GstCaps *intersection = gst_caps_intersect_full (merged, filter,
-        GST_CAPS_INTERSECT_FIRST);
-    gst_caps_unref (merged);
-    return intersection;
-  }
-  return merged;
-}
-
 static void
 gst_gray16window_class_init (GstGray16WindowClass * klass)
 {
   GstElementClass *element_class = GST_ELEMENT_CLASS (klass);
   GstVideoFilterClass *vf_class = GST_VIDEO_FILTER_CLASS (klass);
-  GstBaseTransformClass *bt_class = GST_BASE_TRANSFORM_CLASS (klass);
 
   gst_element_class_set_static_metadata (element_class,
       "Gray16 window extractor", "Filter/Effect/Video",
       "Extracts 8-bit window from 16-bit grayscale based on first changing bit",
       "GstGray16Norm Authors");
 
-  gst_element_class_add_pad_template (element_class,
-      gst_static_pad_template_get (&sink_tmpl));
-  gst_element_class_add_pad_template (element_class,
-      gst_static_pad_template_get (&src_tmpl));
+  gst_gray16_filter_class_set_formats (GST_GRAY16_FILTER_CLASS (klass),
+      src_formats, G_N_ELEMENTS (src_formats), FALSE);
 
   vf_class->set_info = gst_gray16window_set_info;
   vf_class->transform_frame = gst_gray16window_transform_frame;
-  bt_class->transform_caps = gst_gray16window_transform_caps;
 
   GST_DEBUG_CATEGORY_INIT (gst_gray16window_debug, "gray16window", 0,
       "GRAY16 bit-window extractor to GRAY8");

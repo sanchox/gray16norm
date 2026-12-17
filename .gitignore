@@ -17,6 +17,7 @@ tests/check/elements/gray16color
 tests/check/elements/gray16window
 tests/check/elements/caps
 tests/check/elements/vectors
+tests/check/elements/dmabuf
 tests/check/registry.bin
 
 # Debug/IDE
