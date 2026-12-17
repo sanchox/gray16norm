@@ -131,8 +131,9 @@ frame_px (GstVideoFrame * frame, gint x, gint y, gint bpp)
   return frame_row (frame, y) + (gsize) x * bpp;
 }
 
-/* Caps query on an unlinked pad of "factory": the result must have
- * exactly the formats in "formats". With "filter", only filtered formats. */
+/* Caps query on an unlinked pad of "factory": the system-memory caps of
+ * the result must have exactly the formats in "formats". With "filter",
+ * only filtered formats. (memory:DMABuf caps: tests/check/elements/dmabuf.c) */
 static G_GNUC_UNUSED void
 check_pad_caps (const gchar * factory, const gchar * pad_name,
     const gchar * filter_str, const gchar * const *formats, guint n_formats)
@@ -140,12 +141,19 @@ check_pad_caps (const gchar * factory, const gchar * pad_name,
   GstElement *e = gst_element_factory_make (factory, NULL);
   GstPad *pad;
   GstCaps *filter = filter_str ? gst_caps_from_string (filter_str) : NULL;
-  GstCaps *caps;
+  GstCaps *all, *caps;
   GstCaps *want = gst_caps_new_empty ();
 
   fail_unless (e != NULL);
   pad = gst_element_get_static_pad (e, pad_name);
-  caps = gst_pad_query_caps (pad, filter);
+  all = gst_pad_query_caps (pad, filter);
+  caps = gst_caps_new_empty ();
+  for (guint i = 0; i < gst_caps_get_size (all); i++)
+    if (gst_caps_features_is_equal (gst_caps_get_features (all, i),
+            GST_CAPS_FEATURES_MEMORY_SYSTEM_MEMORY))
+      gst_caps_append_structure (caps,
+          gst_structure_copy (gst_caps_get_structure (all, i)));
+  gst_caps_unref (all);
   for (guint i = 0; i < n_formats; i++)
     gst_caps_append (want, gst_caps_new_simple ("video/x-raw", "format",
             G_TYPE_STRING, formats[i], NULL));

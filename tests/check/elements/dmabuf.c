@@ -7,8 +7,9 @@
  *
  * Real DMABufs: the DMA heap /dev/dma_heap/system (dma-heap property), and
  * pipelines with the kernel modules vivid (camera), vicodec (V4L2 encoder,
- * v4l2fwhtenc) and vkms (display, kmssink). GST_PERFORMANCE log messages
- * about copies show copies in the pipeline. These tests are skipped when
+ * v4l2fwhtenc) and vkms (display, kmssink). Frame copies show in the
+ * GST_PERFORMANCE log: "slow copy" from V4L2 buffer pools, "frame copy"
+ * from kmssink. These tests are skipped when
  * the devices are missing; GRAY16_REQUIRE_DMABUF=1 makes this a failure.
  */
 
@@ -737,7 +738,7 @@ GST_START_TEST (test_dma_heap)
 
 GST_END_TEST;
 
-/* Copies that elements report in the GST_PERFORMANCE category */
+/* Frame copies that elements report in the GST_PERFORMANCE category */
 static gint copies;
 
 static void
@@ -748,7 +749,8 @@ count_copies (GstDebugCategory * category, GstDebugLevel level,
   const gchar *text = gst_debug_message_get (message);
 
   if (!g_strcmp0 (gst_debug_category_get_name (category), "GST_PERFORMANCE")
-      && text != NULL && strstr (text, "copy") != NULL)
+      && text != NULL && (strstr (text, "slow copy") != NULL
+          || strstr (text, "frame copy") != NULL))
     g_atomic_int_inc (&copies);
 }
 
@@ -1002,6 +1004,8 @@ dmabuf_suite (void)
   gst_debug_set_active (TRUE);
   gst_debug_set_threshold_for_name ("GST_PERFORMANCE", GST_LEVEL_LOG);
   gst_debug_add_log_function (count_copies, NULL, NULL);
+  if (g_getenv ("GST_DEBUG") == NULL)
+    gst_debug_remove_log_function (gst_debug_log_default);
 
   suite_add_tcase (s, fake);
   tcase_add_test (fake, test_dmabuf_input);
