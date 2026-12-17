@@ -114,22 +114,18 @@ GST_DEBUG=gray16window:4 gst-inspect-1.0 gray16window
 
 The elements process the pixels on the CPU. They take and give DMABuf memory, so a pipeline can stay zero-copy from a camera to an encoder or a display:
 
-- Input: DMABuf memory in system-memory caps (for example `v4l2src io-mode=dmabuf`), and `video/x-raw(memory:DMABuf),format=DMA_DRM` caps. GStreamer synchronizes the CPU access to DMABufs.
-- Output to a downstream pool: if downstream proposes a buffer pool (for example `kmssink`, V4L2 encoders and sinks with `io-mode=mmap` or `dmabuf`, `waylandsink`), the element writes into these buffers. If downstream proposes only an allocator, the element uses it.
-- Output from a DMA heap: set `dma-heap` (for example `/dev/dma_heap/system`, or `/dev/dma_heap/linux,cma` for contiguous memory). Then the element allocates DMABufs from the heap when downstream proposes no pool (for example V4L2 encoders with `output-io-mode=dmabuf-import`, which copy other memory), and offers `memory:DMABuf` output caps.
-- Only linear DMABufs (no DRM modifier) are negotiated, because the CPU reads and writes the pixels.
-- DMA_DRM caps need a DRM fourcc for the format. GStreamer 1.24 has none for GRAY16_LE, GRAY8 and RGB15; GStreamer 1.26 and later have them for GRAY16_LE (`R16`) and GRAY8 (`R8`). The pad templates follow the GStreamer version at run time. With GStreamer 1.24, DMABuf input still works in system-memory caps.
+- Input: DMABuf memory in system-memory caps (for example `v4l2src io-mode=dmabuf`). With GStreamer 1.26 or later, also `video/x-raw(memory:DMABuf),format=DMA_DRM,drm-format="R16 "` caps (GStreamer 1.24 has no DRM fourcc for GRAY16_LE). Only linear DMABufs (no DRM modifier): the CPU reads the pixels. GStreamer synchronizes the CPU access to DMABufs.
+- Output: system-memory caps. The element writes into the buffers of the downstream pool (for example `kmssink`, V4L2 encoders and sinks with `io-mode` mmap or dmabuf, `waylandsink`), or into the memory of the allocator that downstream proposes (for example the udmabuf allocator of `glupload` and `gtk4paintablesink` in GStreamer 1.28). The output is in DMABuf memory if downstream gives DMABufs.
 
-Property of all elements:
-- `dma-heap` (string, default: empty): DMA heap device for DMABuf output. Empty: system memory.
-
-Example (camera to V4L2 encoder, no copies):
+Example (camera to V4L2 encoder, no copies: the encoder gives its buffers):
 
 ```bash
 gst-launch-1.0 v4l2src io-mode=dmabuf ! video/x-raw,format=GRAY16_LE ! \
-  gray16norm dma-heap=/dev/dma_heap/system ! video/x-raw,format=GRAY8 ! \
-  v4l2fwhtenc output-io-mode=dmabuf-import ! fakesink
+  gray16norm ! video/x-raw,format=GRAY8 ! \
+  v4l2fwhtenc output-io-mode=mmap ! fakesink
 ```
+
+With `output-io-mode=dmabuf-import`, a V4L2 encoder gives no buffers and needs DMABuf input; use `mmap` or `dmabuf`.
 
 CPU access to DMABufs can be slow on some systems (uncached memory). Measure on the target device.
 
@@ -160,7 +156,7 @@ Notes:
 
 ## Build and install
 
-Dependencies: GNU make 4.3 or newer, GStreamer 1.0 core and gst-plugins-base development packages (`gstreamer-1.0`, `gstreamer-video-1.0`, `gstreamer-allocators-1.0`), Python 3 with NumPy and Matplotlib.
+Dependencies: GNU make, GStreamer 1.0 core and gst-plugins-base development packages (`gstreamer-1.0`, `gstreamer-video-1.0`, `gstreamer-allocators-1.0`), Python 3 with NumPy and Matplotlib 3.3 or newer (the turbo palette).
 
 `CFLAGS`, `LDFLAGS` and `LDLIBS` from the environment or the command line are added to the required flags.
 
@@ -191,7 +187,7 @@ All tests use the plugin in the repository root (no install).
 - `make test-functional`: short `gst-launch-1.0` pipelines; fail if a pipeline fails.
 - Caps tests (`tests/check/elements/caps.c`): accept-caps queries on both pads, the caps transform in both directions (formats, kept and removed fields, ANY, EMPTY, filters, several structures), and `set_caps` with caps that the pads reject.
 - Test vectors (`tests/check/elements/vectors.c`): every case of `tests/vectors/vectors.txt` must give the expected MD5 for each output frame (GstHarness) and for all output frames (`videocodectestsink`). See "Test vectors" below.
-- DMABuf tests (`tests/check/elements/dmabuf.c`): DMABuf input, output into the memory of a downstream allocator or pool, pools that change the config, DMA_DRM caps, refused DRM modifiers and DMA heap errors. These tests use fake DMABufs (memfd files), so they run everywhere. With `/dev/dma_heap/system` and the kernel modules `vivid`, `vicodec` and `vkms`, more tests run real pipelines: camera to V4L2 encoder (`io-mode` mmap, dmabuf and dmabuf-import) and to `kmssink`. They fail if a copy is reported in the `GST_PERFORMANCE` log or if the output does not match the output for the same frame in system memory.
+- DMABuf tests (`tests/check/elements/dmabuf.c`): DMABuf input, output into the memory of a downstream allocator or pool, pools that change the config, DMA_DRM input caps and refused DRM modifiers. These tests use fake DMABufs (memfd files), so they run everywhere. With the kernel modules `vivid`, `vicodec` and `vkms`, more tests run real pipelines: camera to V4L2 encoder (`io-mode` mmap and dmabuf) and to `kmssink`. They fail if a copy is reported in the `GST_PERFORMANCE` log or if the output does not match the output for the same frame in system memory.
 - `make test-python`: unit tests of `lut_gen.py` (every palette, `--all`, aliases and errors) and a check that the committed test vectors match the reference model.
 - `make test-build`: build system checks (`tests/build.sh`): `make -j8` runs the LUT generator once, `CFLAGS` from the environment and the command line are added to the required flags, `make debug` uses sanitizers.
 - `make test-validate`: validateflow tests (`tests/validate.sh`, needs `gst-validate-1.0`). See "Test vectors" below.
@@ -214,11 +210,11 @@ Tests that need `videocodectestsink` (gst-plugins-bad) or `gst-validate-1.0` are
 sudo modprobe vivid
 sudo modprobe vicodec
 sudo modprobe vkms
-sudo chmod a+rw /dev/video* /dev/dri/card* /dev/dma_heap/system
+sudo chmod a+rw /dev/video* /dev/dri/card*
 GRAY16_REQUIRE_DMABUF=1 make check
 ```
 
-The workflow `.github/workflows/ci.yml` runs the tests on x86-64 and arm64 (GitHub-hosted runners), with SIMD on and off, and with sanitizers, compares the instruction counts with the previous commit (or the pull request base), and reports the coverage. It installs gst-plugins-bad, builds gst-devtools and sets `GRAY16_REQUIRE_TOOLS=1`. The `dmabuf` jobs load the virtual devices on the runners and run the real DMABuf tests. A Debian 13 container job runs `make check` with GStreamer 1.26 (DMA_DRM caps for GRAY16_LE and GRAY8).
+The workflow `.github/workflows/ci.yml` runs the tests on x86-64 and arm64 (GitHub-hosted runners), with SIMD on and off, and with sanitizers, compares the instruction counts with the previous commit (or the pull request base), and reports the coverage. It installs gst-plugins-bad, builds gst-devtools and sets `GRAY16_REQUIRE_TOOLS=1`. The `dmabuf` jobs load the virtual devices on the runners and run the real DMABuf tests. A Debian 13 container job runs `make check` with GStreamer 1.26 (DMA_DRM caps for GRAY16_LE).
 
 ## Test vectors
 
@@ -323,7 +319,7 @@ If NEON is unavailable, the plugin falls back to scalar paths automatically.
 |-- gstgray16norm.c       # GRAY8 and RGB output implementation
 |-- gstgray16window.c     # GRAY16 -> GRAY8 bit-window extractor
 |-- gstgray16color.c      # direct GRAY16 -> RGB via LUT
-|-- gstgray16filter.[ch]  # base class: caps, DMABuf and buffer allocation
+|-- gstgray16filter.[ch]  # base class: caps and buffer allocation
 |-- gray16kernels.[ch]    # pixel kernels: C and SIMD versions
 |-- lut_gen.py            # palette LUT header generator
 |-- tests/

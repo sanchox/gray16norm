@@ -71,11 +71,17 @@ gstgray16window.o: gray16kernels.h gstgray16filter.h
 gray16kernels.o: gray16kernels.h
 gstgray16filter.o: gstgray16filter.h
 
-# Generate all LUT headers when any is missing or older than lut_gen.py.
-# Grouped target (GNU make 4.3+): one run makes all headers.
-$(LUT_HEADERS) &: lut_gen.py
+# One run of lut_gen.py makes all headers. A stamp file does this with all
+# GNU make versions; a missing header runs the generator again.
+LUT_STAMP   := lut_gen.stamp
+
+$(LUT_STAMP): lut_gen.py
 	@echo "Generating LUT headers (turbo, viridis, magma, jet, prism)..."
 	@python3 lut_gen.py --all
+	@touch $@
+
+$(LUT_HEADERS): $(LUT_STAMP)
+	@test -f $@ || { $(RM) $(LUT_STAMP); $(MAKE) --no-print-directory $(LUT_STAMP); }
 
 install: $(TARGET)
 	@echo "Installing to $(INSTALL_DIR)..."
@@ -87,7 +93,7 @@ uninstall:
 	$(RM) -f "$(INSTALL_DIR)/$(TARGET)"
 
 clean:
-	$(RM) -f $(OBJ) $(TARGET) $(LUT_HEADERS) $(CHECK_PROGS) $(BENCH_PROG) \
+	$(RM) -f $(OBJ) $(TARGET) $(LUT_HEADERS) $(LUT_STAMP) $(CHECK_PROGS) $(BENCH_PROG) \
 		$(BENCH_PROG)-static \
 		$(TESTS_DIR)/check/registry.bin *.gcda *.gcno \
 		$(TESTS_DIR)/check/*.gcda $(TESTS_DIR)/check/*.gcno \
