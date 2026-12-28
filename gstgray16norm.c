@@ -126,6 +126,27 @@ gst_gray16norm_set_info (GstVideoFilter * video_filter,
 	return TRUE;
 }
 
+/* Packed 32-bit color of each 16-bit value for the range [lo, hi].
+ * The X or A byte is 0xFF: libgstvideo unpacks X as alpha. */
+static inline void
+build_frame_lut32 (guint32 * frame_lut, const uint8_t (*lut)[3], guint32 lo,
+    guint32 hi, guint32 recip65535, gboolean bgr)
+{
+  for (guint32 v = 0; v <= 65535u; v++) {
+    guint32 idx;
+    if (v <= lo) idx = 0u;
+    else if (v >= hi) idx = 65535u;
+    else {
+      const guint32 t = v - lo;
+      idx = (guint32) ((((guint64)t * (guint64)recip65535) + (1u<<23)) >> 24);
+      if (idx > 65535u) idx = 65535u;
+    }
+    const uint8_t *rgb = lut[idx];
+    const guint32 r = rgb[bgr ? 2 : 0], g = rgb[1], b = rgb[bgr ? 0 : 2];
+    frame_lut[v] = 0xFF000000u | r | (g << 8) | (b << 16);
+  }
+}
+
 /* --- GstVideoFilter::transform_frame --- */
 
 static GstFlowReturn
@@ -243,7 +264,7 @@ gst_gray16norm_transform_frame (GstVideoFilter * video_filter,
        *   RGBA: [R][G][B][A]
        *   BGRA: [B][G][R][A]
        */
-      /* libgstvideo unpacks the X byte as alpha: write 0xFF there too */
+      /* X byte: 0xFF, libgstvideo unpacks it as alpha */
       #define PACK_RGBX(r,g,b)  ((guint32)(0xFF000000u | ((guint32)(r)) | ((guint32)(g) << 8) | ((guint32)(b) << 16)))
       #define PACK_BGRX(r,g,b)  ((guint32)(0xFF000000u | ((guint32)(b)) | ((guint32)(g) << 8) | ((guint32)(r) << 16)))
       #define PACK_RGBA(r,g,b)  ((guint32)(0xFF000000u | ((guint32)(r)) | ((guint32)(g) << 8) | ((guint32)(b) << 16)))
@@ -341,22 +362,12 @@ gst_gray16norm_transform_frame (GstVideoFilter * video_filter,
         }
 
         if (need_rebuild) {
-          guint32 *frame_lut = self->cached_frame_lut;
-          for (guint32 v = 0; v <= 65535u; v++) {
-            guint32 idx;
-            if (v <= minPixelValue) idx = 0u;
-            else if (v >= maxPixelValue) idx = 65535u;
-            else {
-              const guint32 t = (guint32) (v - (guint32) minPixelValue);
-              idx = (guint32) ((((guint64)t * (guint64)recip65535) + (1u<<23)) >> 24);
-              if (idx > 65535u) idx = 65535u;
-            }
-            const uint8_t *rgb = lut[idx];
-            if (ofmt == GST_VIDEO_FORMAT_RGBx)      frame_lut[v] = PACK_RGBX(rgb[0], rgb[1], rgb[2]);
-            else if (ofmt == GST_VIDEO_FORMAT_BGRx) frame_lut[v] = PACK_BGRX(rgb[0], rgb[1], rgb[2]);
-            else if (ofmt == GST_VIDEO_FORMAT_RGBA) frame_lut[v] = PACK_RGBA(rgb[0], rgb[1], rgb[2]);
-            else                                    frame_lut[v] = PACK_BGRA(rgb[0], rgb[1], rgb[2]);
-          }
+          if (ofmt == GST_VIDEO_FORMAT_BGRx || ofmt == GST_VIDEO_FORMAT_BGRA)
+            build_frame_lut32 (self->cached_frame_lut, lut, minPixelValue,
+                maxPixelValue, recip65535, TRUE);
+          else
+            build_frame_lut32 (self->cached_frame_lut, lut, minPixelValue,
+                maxPixelValue, recip65535, FALSE);
           self->lut_valid  = TRUE;
           self->lut_min    = minPixelValue;
           self->lut_max    = maxPixelValue;
