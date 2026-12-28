@@ -36,7 +36,7 @@ gst-launch-1.0 -v filesrc location=your_input.raw ! \
 - Sink caps: `video/x-raw,format=GRAY16_LE`
 - Src caps:
   - `video/x-raw,format=GRAY8`
-  - `video/x-raw,format={ RGB, BGR, RGBx, BGRx, RGBA, BGRA }` (alpha is always 255)
+  - `video/x-raw,format={ RGB, BGR, RGBx, BGRx, RGBA, BGRA }` (the alpha or X byte is always 255)
 
 Key properties:
 - `auto-range` (bool, default: true): per-frame min/max auto scaling.
@@ -71,7 +71,7 @@ Direct table mapping `dst = LUT[src16]` using a 65,536-entry palette LUT, packed
 
 Properties:
 - `palette` (string, default: `turbo`): `turbo`, `viridis`, `magma`, `jet`, `prism`.
-- `alpha` (uint, 0..255, default: 255): for `RGBA/BGRA`.
+- `alpha` (uint, 0..255, default: 255): for `RGBA/BGRA`. In `RGBx/BGRx` the X byte is always 255.
 
 Examples:
 - RGBx (fast path on many platforms):

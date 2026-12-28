@@ -136,7 +136,7 @@ def pack(rgb, fmt, alpha):
         out = rgb if fmt == "RGB" else rgb[..., ::-1]
         return np.ascontiguousarray(out).reshape(h, w * 3)
     if fmt in ("RGBx", "BGRx", "RGBA", "BGRA"):
-        a = np.full((h, w, 1), alpha if fmt.endswith("A") else 0, np.uint8)
+        a = np.full((h, w, 1), alpha if fmt.endswith("A") else 255, np.uint8)
         c = rgb if fmt.startswith("RGB") else rgb[..., ::-1]
         return np.concatenate([c, a], axis=2).reshape(h, w * 4)
     if fmt == "RGB16":

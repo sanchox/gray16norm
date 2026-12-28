@@ -148,8 +148,9 @@ static gboolean build_lut_for_format (GstGray16Color *self)
     for (guint i = 0; i < 65536; i++) {
       const guint8 r = pal[i][0], g = pal[i][1], b = pal[i][2];
       guint32 px;
-      if (is_rgbx)      px = ((guint32)r) | ((guint32)g << 8) | ((guint32)b << 16);
-      else if (is_bgrx) px = ((guint32)b) | ((guint32)g << 8) | ((guint32)r << 16);
+      /* libgstvideo unpacks the X byte as alpha: write 0xFF there */
+      if (is_rgbx)      px = ((guint32)r) | ((guint32)g << 8) | ((guint32)b << 16) | 0xFF000000u;
+      else if (is_bgrx) px = ((guint32)b) | ((guint32)g << 8) | ((guint32)r << 16) | 0xFF000000u;
       else if (is_rgba) px = ((guint32)r) | ((guint32)g << 8) | ((guint32)b << 16) | (A << 24);
       else /* BGRA */   px = ((guint32)b) | ((guint32)g << 8) | ((guint32)r << 16) | (A << 24);
       L[i] = px;

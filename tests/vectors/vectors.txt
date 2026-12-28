@@ -21,13 +21,13 @@ case all-values | gray16norm auto-range=false black-level=30000 white-level=1000
 case all-values | gray16norm minmax-every-n=3 | GRAY8 | d1b287328acea33b57ea0719b24f0e65 | rows-i420 e54b1005639b835f45d5e03de66fb31e
 case all-values | gray16norm palette=turbo | RGB | cffc6c07b62577cf7f2afd2553bac8a0 | rows-i420 f1da43b2600c544a4225d3f0f05b5fe0
 case all-values | gray16norm palette=viridis | BGR | f33141a4ca60da3e7808eab138e1fac1 | rows-i420 e56f1da553e5a6b38b5ed3af679137b9
-case all-values | gray16norm palette=magma | RGBx | 329a30e3ce7853ec52de2f7fbe6ac62b | rows-i420 bf1c0cb588a9300c299ae181fffb5aec
-case all-values | gray16norm palette=jet auto-range=false black-level=500 white-level=3000 | BGRx | de3f3580cf611369a5f7e1bad52f1608 | rows-i420 29ea7a48b7a8cc97e1ed27b31e5eb3ad
+case all-values | gray16norm palette=magma | RGBx | f8ce983a407d277cf35df877fba775ae | rows-i420 c138439d9ff7d16e29b02e162e3e229f
+case all-values | gray16norm palette=jet auto-range=false black-level=500 white-level=3000 | BGRx | 82c067e1d4fabca669e643e86560b18f | rows-i420 39ed05527da3b0b82a1526afa5471ca1
 case all-values | gray16norm palette=prism auto-range=false | RGBA | c12b3ce83470f1c811ffae37ba7483fb | rows-i420 19d178f708850e31bfcf4db5e64212b2
 case all-values | gray16norm palette=turbo | BGRA | c97c2d328ea24662b61f10570c28c704 | rows-i420 805059889b3aef1a67992a45556be354
-case all-values | gray16norm minmax-every-n=2 palette=viridis | RGBx | 330b5e7b7d31fc49a525160bbdda4f32 | rows-i420 a986b9dbf8503a50fbcb22f945fd0408
-case all-values | gray16color palette=turbo | RGBx | ba3acacf8b3e38d317f827f9fb3b7f0a | rows-i420 6be1beaa8bfd6b01402b408f66f5b035
-case all-values | gray16color palette=viridis | BGRx | a0b35f3b9de3b95a3d6b0cf070b270bf | rows-i420 bc92c0a52aef2161cfee6a3831c4ff32
+case all-values | gray16norm minmax-every-n=2 palette=viridis | RGBx | 871e1d4c7d31bb6464ab59f1bbbb8af8 | rows-i420 1d66481b630bc228aa40db836ff6c6de
+case all-values | gray16color palette=turbo | RGBx | af82cfe6138916b2c49ce543a882c7cf | rows-i420 d2b003931a44d2893b4e1d00c75d130c
+case all-values | gray16color palette=viridis | BGRx | 7232af79f520ba96a18a73ebf9870850 | rows-i420 505486794e1ae4eebb7959dcebcfb812
 case all-values | gray16color palette=magma alpha=128 | RGBA | c998370135504bd39bb33fa3f01f4a92 | rows-i420 47e37a7312e4a0c9e794706a03e0eb4e
 case all-values | gray16color palette=jet | BGRA | bc9671a0e65c788dc4b549343b85f336 | rows-i420 72e540ef68f7bb0edb4e8a2efbf799c7
 case all-values | gray16color palette=prism | RGB16 | 82a7a3eafa755afa9aa9f895406d1927 | rows-i420 a476cba3d135bebfd47768e37466b90a
@@ -41,13 +41,13 @@ case ramp-odd | gray16norm auto-range=false black-level=30000 white-level=10000 
 case ramp-odd | gray16norm minmax-every-n=3 | GRAY8 | 7fb1d7418741ab934945065992416d6f | rows-i420 474e7e0612c61f8387f1f7db1863f5d0
 case ramp-odd | gray16norm palette=turbo | RGB | c38bc51df9643ffcbf520c1882dd991d | rows-i420 125357b131da04c3447f11d73ab457cb
 case ramp-odd | gray16norm palette=viridis | BGR | da90edf09458c5ee6a064943ba3673dd | rows-i420 09146c78d04b424c3c6a0d866d29cf66
-case ramp-odd | gray16norm palette=magma | RGBx | 845bc0521b4c7ad84b8d0549f521734f | rows-i420 417ebc8d55ce7c6b001dde7a5b9510c8
-case ramp-odd | gray16norm palette=jet auto-range=false black-level=500 white-level=3000 | BGRx | 7121b2e96e32b71e94ab3cdd45eb7710 | rows-i420 34cc0e6b210690a4510772d13a4eb1c8
+case ramp-odd | gray16norm palette=magma | RGBx | 3ac266f7957af4035c015175c37593b2 | rows-i420 34cf5a42fb34618ba24182e20e576beb
+case ramp-odd | gray16norm palette=jet auto-range=false black-level=500 white-level=3000 | BGRx | d576dfaba5870b054a7e7e2a6374a3ca | rows-i420 ff3a6edcfcafbb0dac1c105c3c83e53f
 case ramp-odd | gray16norm palette=prism auto-range=false | RGBA | 7f836b162db6174f206e2b7276399590 | rows-i420 6f78e70fec2d4636d9acf8b782c235e0
 case ramp-odd | gray16norm palette=turbo | BGRA | 057e7460a89b0887a05007e73ce3ea22 | rows-i420 f0a9aacec7133fcbb2b5d8509fc48919
-case ramp-odd | gray16norm minmax-every-n=2 palette=viridis | RGBx | 9081c7af6199165df92227c187732b57 | rows-i420 91b185aeff6592bf80544bb6bcc4ecec
-case ramp-odd | gray16color palette=turbo | RGBx | 8f1f654010f54db699d5ce6b5222ebaf | rows-i420 28a34e7ea635f2fcd4334b64e5cf5414
-case ramp-odd | gray16color palette=viridis | BGRx | 92d3872a58e4275e3f454364a475c2d0 | rows-i420 7b14123ffc32bc5b3f26de10e1c12399
+case ramp-odd | gray16norm minmax-every-n=2 palette=viridis | RGBx | d2f01446fc6abfeaefdfcd554d96e980 | rows-i420 76be7d5b8735188d74bb3b0bda8e3eba
+case ramp-odd | gray16color palette=turbo | RGBx | 2c824f99d8f5003f20f80054b5b381bf | rows-i420 c3ae597cea2ac3bb5d7f3a50e48e6656
+case ramp-odd | gray16color palette=viridis | BGRx | aeb78043ea04a0474d9537e54013148e | rows-i420 e642e4475dc2ad637c82df2c3709943c
 case ramp-odd | gray16color palette=magma alpha=128 | RGBA | 231430f64b5196d11e826afc60ad5d63 | rows-i420 9f0081487ee5529af25270fb28c36295
 case ramp-odd | gray16color palette=jet | BGRA | 3176e70769e0acb08b1e36ccf0a62150 | rows-i420 1afb719c98c67364ec7184e350bdb717
 case ramp-odd | gray16color palette=prism | RGB16 | 4ad6c16a9489daca70244ece91fd363d | rows-i420 e5a61a484a59c440dfc40eb4ace42814
@@ -61,13 +61,13 @@ case sensor-12bit | gray16norm auto-range=false black-level=30000 white-level=10
 case sensor-12bit | gray16norm minmax-every-n=3 | GRAY8 | ed8f03ad77b8ebf03e70347f7b028280 | rows-i420 883da8c3af41c59285e588519fa29a18
 case sensor-12bit | gray16norm palette=turbo | RGB | 9ee521625cffc914a176920f3152f4c0 | rows-i420 49de55d05a0abd37416ded74d730f64a
 case sensor-12bit | gray16norm palette=viridis | BGR | 7275a81981cdc2e5a6ae49f30b87896e | rows-i420 64cd66c7ecaf93192053b0231fd5624e
-case sensor-12bit | gray16norm palette=magma | RGBx | 786361ebcc437e45e38eebfa1b9b4f97 | rows-i420 5148a0d20ca4174887fd7347b5795cde
-case sensor-12bit | gray16norm palette=jet auto-range=false black-level=500 white-level=3000 | BGRx | 79fcf9f9a2384b8b3e7cb25a32542f4d | rows-i420 18695db9e658ab2a29a1cd246cef05c6
+case sensor-12bit | gray16norm palette=magma | RGBx | 2503ee74feb6cfefb470f879529e6625 | rows-i420 5cc42e5f3b60c07ffeb8e052382d749d
+case sensor-12bit | gray16norm palette=jet auto-range=false black-level=500 white-level=3000 | BGRx | 9508d1bdd0de33743e66fafa364820f2 | rows-i420 03561ffbdf6b40ed50c2b9d47f77e854
 case sensor-12bit | gray16norm palette=prism auto-range=false | RGBA | 30a666e75040285d3b8af58010f8bbd3 | rows-i420 0957d4ff5f77fc192a1650c2eba1cd74
 case sensor-12bit | gray16norm palette=turbo | BGRA | fcf394b342f4124f8aab4e20d54e81ff | rows-i420 f25a3cddd7bc4ab05e66f085af26f14f
-case sensor-12bit | gray16norm minmax-every-n=2 palette=viridis | RGBx | d7d96ce67e435f7d445d7850eeccf999 | rows-i420 42962ba0386aa8d7e7f8ce5dd6428ffd
-case sensor-12bit | gray16color palette=turbo | RGBx | 2759e5de69d16ec86ba442fd919152e3 | rows-i420 7fc849d4fed34dc9634ba6c8cfac31bd
-case sensor-12bit | gray16color palette=viridis | BGRx | 56b241e7a06c30a7aa97a9f43eab2ab7 | rows-i420 2c5884ad87569505b9999ebe42066915
+case sensor-12bit | gray16norm minmax-every-n=2 palette=viridis | RGBx | 90657ab91220a4f6364e40fabfdac7a2 | rows-i420 9717096f76ddf142f6b4f865d0694b31
+case sensor-12bit | gray16color palette=turbo | RGBx | b09008cc382941c32d6eeb466972171d | rows-i420 fb0e0dbd39c4b624265bb004d3454453
+case sensor-12bit | gray16color palette=viridis | BGRx | 99c299dffff78671dd6084b6dedfea06 | rows-i420 1e2f1e321ed3de59a9a651531d16f9b9
 case sensor-12bit | gray16color palette=magma alpha=128 | RGBA | 77f399436ab32d80b61fd34a9a15c14c | rows-i420 404ad4dbdaeaf1e06a8ae6bf8d289bd1
 case sensor-12bit | gray16color palette=jet | BGRA | c26e44ef8c336df83d4fc1a9842b3936 | rows-i420 eb440f381511f7575a8dce8448dfcb3a
 case sensor-12bit | gray16color palette=prism | RGB16 | 39e7fa1e303c618291e54f5a1fce732f | rows-i420 81388922b57d4c1c5c4e042403492fc1
@@ -81,13 +81,13 @@ case thermal-14bit | gray16norm auto-range=false black-level=30000 white-level=1
 case thermal-14bit | gray16norm minmax-every-n=3 | GRAY8 | 8bff14875447a1749f267c927244e6f1 | rows-i420 1537d63e8c3ef9a3897854d58889b73a
 case thermal-14bit | gray16norm palette=turbo | RGB | b6f1c046f623adb518ab4f1ec9f9892c | rows-i420 ffdfff190fd4da903b8bf151a15b8eee
 case thermal-14bit | gray16norm palette=viridis | BGR | e44d0b5ea67350bcdcb2b86f1652765c | rows-i420 3f6dd02a95aa0f1c624475ee1f1996ef
-case thermal-14bit | gray16norm palette=magma | RGBx | 497cbf16cf3019c80cf275eaf9cb2a03 | rows-i420 053abcfb03adabd7c50c558241068818
-case thermal-14bit | gray16norm palette=jet auto-range=false black-level=500 white-level=3000 | BGRx | 5648421a07fe0c12870507829d34f9f5 | rows-i420 46cd9d33a0b9b02b09149f105f6a0849
+case thermal-14bit | gray16norm palette=magma | RGBx | f0cbdcaf849eaab58ed6fd447a169f2d | rows-i420 74767616531d641e7761c4f9b6098b7d
+case thermal-14bit | gray16norm palette=jet auto-range=false black-level=500 white-level=3000 | BGRx | ee27428456e375dcfd8469d3249317bf | rows-i420 35e317a1995b8543341c54c693463881
 case thermal-14bit | gray16norm palette=prism auto-range=false | RGBA | 9664197b230ceaa3536525cadaf8ff84 | rows-i420 47501bd15e941abee130e71e24f1b6ba
 case thermal-14bit | gray16norm palette=turbo | BGRA | 32d884edd4314bc32783104f6ab89b0c | rows-i420 963d3ada62c107be36177afe2ef024c1
-case thermal-14bit | gray16norm minmax-every-n=2 palette=viridis | RGBx | 2169091b2c6e410d2aff8beb65f4876e | rows-i420 6758d3e3f88c4152535bc599758dd4b7
-case thermal-14bit | gray16color palette=turbo | RGBx | 67e5364916710d03a0174282d7a0bf38 | rows-i420 7a0d15d8ea78f1d030e6ec9cfb5d0de9
-case thermal-14bit | gray16color palette=viridis | BGRx | 126318603d63f7272d853b5769cbb91d | rows-i420 89da70f1710c82e48437e2ece365b071
+case thermal-14bit | gray16norm minmax-every-n=2 palette=viridis | RGBx | 6c4f0f48d69353103f8b2336bc829804 | rows-i420 372dbd235c7f127d9e87b37e75517a42
+case thermal-14bit | gray16color palette=turbo | RGBx | 6d45b030845f26bf641faff2cfd56aaa | rows-i420 49254a2a42f8bbd99d4c44c5304d2e38
+case thermal-14bit | gray16color palette=viridis | BGRx | 33f23e26ac7ab41f227972353b6b53c2 | rows-i420 b74406dc3c46cfac5287e458034261b4
 case thermal-14bit | gray16color palette=magma alpha=128 | RGBA | ac9871435ece66aa8f59b64787524121 | rows-i420 f0769289a4010ce95dbd4e19cb7e27c9
 case thermal-14bit | gray16color palette=jet | BGRA | e44e9b68e009e47e58029f76ac25e4e8 | rows-i420 3b832d246228d43c2a7cedba4f1a551d
 case thermal-14bit | gray16color palette=prism | RGB16 | 067be8bc0ff58c004d1e09b00a2e3b8e | rows-i420 56b237ae1c2826eeab67a08086a9eb97
@@ -101,13 +101,13 @@ case narrow-band | gray16norm auto-range=false black-level=30000 white-level=100
 case narrow-band | gray16norm minmax-every-n=3 | GRAY8 | d5b541ef3fcb309ea07241cbb7a509f7 | rows-i420 6139686c8cb8b56897bd1c3812415eac
 case narrow-band | gray16norm palette=turbo | RGB | 2b623f1e82a5af752c4d210374c37155 | rows-i420 82fdca4fd420e8e6784452989074400c
 case narrow-band | gray16norm palette=viridis | BGR | 512b3f963d189d0a0f0f77c2826cf0da | rows-i420 8f94078a317b6c09a5c0b96eacdf4fc8
-case narrow-band | gray16norm palette=magma | RGBx | b0157571c035d96140669998c50bc0d2 | rows-i420 4fb502298a7894e9444c4a8181ba6236
-case narrow-band | gray16norm palette=jet auto-range=false black-level=500 white-level=3000 | BGRx | 859f34fad042e6a40548ff8ad5a1afac | rows-i420 4f6f54de8beb878c90fc75476860fa54
+case narrow-band | gray16norm palette=magma | RGBx | 301140bbfbe49259d410ae7ea323d7ad | rows-i420 edd6c3a637a84a772042c8b10997e025
+case narrow-band | gray16norm palette=jet auto-range=false black-level=500 white-level=3000 | BGRx | 2d8b685de4fa245d9be5072911d24cfc | rows-i420 831ed6d3036cad90efb341654d276770
 case narrow-band | gray16norm palette=prism auto-range=false | RGBA | 10dfe1f5dfadb6092e29534e7f4dff00 | rows-i420 e55ed2920ede24704c626a6553ff516f
 case narrow-band | gray16norm palette=turbo | BGRA | dd17321f85f8902d14635c65220240f3 | rows-i420 f1cbf1b09471c9ac7bd7dc1e96b723a4
-case narrow-band | gray16norm minmax-every-n=2 palette=viridis | RGBx | 42363a249d92bc11ee1ae70c9302e574 | rows-i420 0f564275dc7f4cb782b1d842764c0f9f
-case narrow-band | gray16color palette=turbo | RGBx | fca87f093f9755ec6f0dbc0da6da6336 | rows-i420 73e927f620d5fe8ebf23c0ba144f58d5
-case narrow-band | gray16color palette=viridis | BGRx | 80985091db4e1d65d2a4f2eeee9d8267 | rows-i420 fe7a950c7b8da5d77fbf776c3f321858
+case narrow-band | gray16norm minmax-every-n=2 palette=viridis | RGBx | b245e3f4583a93424524a9c2a27bb4ba | rows-i420 352834f65b9dd011ce721aa78f5abe13
+case narrow-band | gray16color palette=turbo | RGBx | 834db4de17a988d4a680aaa98d6ffb5c | rows-i420 aa871acde7473489dc749aec27b7f7bc
+case narrow-band | gray16color palette=viridis | BGRx | 101ae6d9b343b8cf5ab835348a1acac1 | rows-i420 8f56bb64299c9629876330ecdbd555af
 case narrow-band | gray16color palette=magma alpha=128 | RGBA | 649234ebc0f7f0955cc002a5d14d5288 | rows-i420 d876c3ca255cb2031cbfa6b661aab34a
 case narrow-band | gray16color palette=jet | BGRA | e35daac50caa266cde912c916b517b67 | rows-i420 21502fdf75b100c88e6ed5c88f9c576e
 case narrow-band | gray16color palette=prism | RGB16 | c22ff46a7bdea8c6b7d750f4bb03eac1 | rows-i420 d308dc521285a709a149df442d703161
@@ -121,13 +121,13 @@ case flat | gray16norm auto-range=false black-level=30000 white-level=10000 | GR
 case flat | gray16norm minmax-every-n=3 | GRAY8 | b1aeaa449c48f1a53724de8f21c7baf7 | rows-i420 4e457115e6bd5c9e87ee47ab909229f3
 case flat | gray16norm palette=turbo | RGB | 329b90dda0a788e6bd089615e7e8b3d5 | rows-i420 d914c5b1096c895b21da7a7b0120cfcf
 case flat | gray16norm palette=viridis | BGR | 96e1c8af9353a8be7b8db553633253db | rows-i420 98872b2ce12ac8bd65daeda5274197b4
-case flat | gray16norm palette=magma | RGBx | 8042e668c0589c4bfe83041bb89e4f72 | rows-i420 bf774c7b30dbef90e6bf09162e0b6851
-case flat | gray16norm palette=jet auto-range=false black-level=500 white-level=3000 | BGRx | 1b58d013822fa155a51061d70ccb988c | rows-i420 db8c31d96bea692eeb27a15d81282043
+case flat | gray16norm palette=magma | RGBx | e9ded06668bfe3257d2866c3ad303270 | rows-i420 096c2a429f3dcadd074be45bddfe3c78
+case flat | gray16norm palette=jet auto-range=false black-level=500 white-level=3000 | BGRx | 6cf0cc14624d2dd523532526aa998e79 | rows-i420 72d6b69eaef97975337067864aa897fb
 case flat | gray16norm palette=prism auto-range=false | RGBA | 80265d5ae4f61959a43feb8114bd9b2e | rows-i420 c91910d64d05f61b14a63c052f601537
 case flat | gray16norm palette=turbo | BGRA | 22e8ca0c4a7641884ad057877e3063ac | rows-i420 550411be04381ed63ee0d93c714446b6
-case flat | gray16norm minmax-every-n=2 palette=viridis | RGBx | 5ed9264e3f2ed9f6f286b6f0264848a0 | rows-i420 8470c69137dfdd528ab56f7cc70b4e08
-case flat | gray16color palette=turbo | RGBx | 603dfadbf84ba8c6e76c2ffe9a43bc91 | rows-i420 3da55312658bcb39c6c9e8ab10d17de4
-case flat | gray16color palette=viridis | BGRx | 1de2ef28adf9e063004c608e809bdbc0 | rows-i420 4ac94530ec4ff4dd5b828e5a0658a331
+case flat | gray16norm minmax-every-n=2 palette=viridis | RGBx | 3ece56da5b9ef0e81e192814568e4151 | rows-i420 5ae4b1a5415f93fa58761c45bac5e74a
+case flat | gray16color palette=turbo | RGBx | 41cbf6a419b2d1b980606e953b97c977 | rows-i420 b1eee053911bf5d06692caef11ef6ed4
+case flat | gray16color palette=viridis | BGRx | 6bccb6fa2525f9042c8b51a792c4bf25 | rows-i420 c0a716ef726b38861ee9554968a50c9a
 case flat | gray16color palette=magma alpha=128 | RGBA | 856ed50a985737d1189d83fe2bfae68b | rows-i420 5673e85cef172f7cdfe5f0efdcceb676
 case flat | gray16color palette=jet | BGRA | 2c1b8151d85db7e4cedb072ddb337cb0 | rows-i420 198dd7de5f456ec0d33213674281395f
 case flat | gray16color palette=prism | RGB16 | d3cfcdd4ff00992bfb622a4b9ac28d44 | rows-i420 36ce6c223f09c8acde91a950b014f597
@@ -141,13 +141,13 @@ case extremes | gray16norm auto-range=false black-level=30000 white-level=10000 
 case extremes | gray16norm minmax-every-n=3 | GRAY8 | c83c282b6577c0d0e3365af91dec8e7c | rows-i420 7ad09bc8d951a1dea5979729e5b082cd
 case extremes | gray16norm palette=turbo | RGB | 45e671209a0d100e86e0bd652994adc4 | rows-i420 1fee4ae6c6c7c8ba72f86e12ba2ee8bf
 case extremes | gray16norm palette=viridis | BGR | a1abca53ccd6c83b2f2e60942b751fc6 | rows-i420 4be0c9936f434806b884b13bdf578fb7
-case extremes | gray16norm palette=magma | RGBx | 87131547d926ea2ad4d70e5b7fd8396b | rows-i420 a6dfa68696e18d819c7598f8a398d6bf
-case extremes | gray16norm palette=jet auto-range=false black-level=500 white-level=3000 | BGRx | 2b2af994305b31d46c31225ea1c98942 | rows-i420 2392ba9a40f585fbcff13c6e01977734
+case extremes | gray16norm palette=magma | RGBx | 51f926faf852612f8bc6926d3bb433c2 | rows-i420 3f727363e2f5e1fa134c89021816002f
+case extremes | gray16norm palette=jet auto-range=false black-level=500 white-level=3000 | BGRx | 6819686f64891e77c84afe828794e831 | rows-i420 ca7750f26fc2c5a7d36cdf6ad311e57f
 case extremes | gray16norm palette=prism auto-range=false | RGBA | bc48701faceb43e2a9adc4bf230a219a | rows-i420 dc5648e6ef1ff50fb3a0425c57e9ad17
 case extremes | gray16norm palette=turbo | BGRA | 392b52c516d68bdc908a846177060d0a | rows-i420 91da6383050105abfd1d8d4bfeaec2e0
-case extremes | gray16norm minmax-every-n=2 palette=viridis | RGBx | ee238aa0cd8fec9dfae5da0e496614f9 | rows-i420 0dd1ad92000be44e3668446e46b34e1a
-case extremes | gray16color palette=turbo | RGBx | 31af5039e7f50578f3ed89aef404b702 | rows-i420 5d78102225223f10eb22024ec47a5697
-case extremes | gray16color palette=viridis | BGRx | 5afb4b547ba6d6e789957a9b84a58767 | rows-i420 838b1a720047f72a87ecd7832f403031
+case extremes | gray16norm minmax-every-n=2 palette=viridis | RGBx | d1dba9792868923f199ea5e07b60668f | rows-i420 4c3179310d072936fc12c3c83a32297f
+case extremes | gray16color palette=turbo | RGBx | 25b548982234b45046adc1039aef0064 | rows-i420 544c469b4e0a366a1419aa382e2b2a23
+case extremes | gray16color palette=viridis | BGRx | 1951d9fd0febc596133f71000475e4fc | rows-i420 f2d1d2bf78f57108dcbd238f8ee132e1
 case extremes | gray16color palette=magma alpha=128 | RGBA | 014ded1bbcb892eb00da253b0b0e68d0 | rows-i420 377848bd433fbafa0a28d1388ebdced4
 case extremes | gray16color palette=jet | BGRA | 13abdce666197c48872a4b47ddbd2fed | rows-i420 25b4d210ffe90ea2fc5b98dd6ec8e20c
 case extremes | gray16color palette=prism | RGB16 | 0b212b7e6d1b809a134ecc1575955976 | rows-i420 b5c7faf0ef215411f70af40c275c4b8a
@@ -161,13 +161,13 @@ case checker | gray16norm auto-range=false black-level=30000 white-level=10000 |
 case checker | gray16norm minmax-every-n=3 | GRAY8 | 8dbd70ab8ed8e052e29ea4bad212b5da | rows-i420 c23da2e20ac1fb8590cb142a6ec004c9
 case checker | gray16norm palette=turbo | RGB | 1ecc9fa4acd5b26b1b1884627a9e362f | rows-i420 0831547228b58931dc2e81f2befad911
 case checker | gray16norm palette=viridis | BGR | e7eccfc3dab9765365edf6e49e47cae9 | rows-i420 782b43073c7c70c5ef5b33193ece6ec2
-case checker | gray16norm palette=magma | RGBx | 12402fa63f1ad0d24f010cc199b2838f | rows-i420 af7a741b15381a099832ac320ce68f16
-case checker | gray16norm palette=jet auto-range=false black-level=500 white-level=3000 | BGRx | d288e12d4013cd4b095dfa298f3b9b38 | rows-i420 89786f61cbcaf6c5ccc771ace6453e98
+case checker | gray16norm palette=magma | RGBx | 4551cb7d13e925d1063216050d4e2df9 | rows-i420 dc38515175c1ad52f842adb09515fed4
+case checker | gray16norm palette=jet auto-range=false black-level=500 white-level=3000 | BGRx | a0911bed4e29fc38f72b245efefc60b6 | rows-i420 26789d39ad5ee85e7644de82d4f06057
 case checker | gray16norm palette=prism auto-range=false | RGBA | c2b81ad5d4e5e89d6eb715d5e1571531 | rows-i420 59fd13906f6b5c4cb7592fd5da2b1af0
 case checker | gray16norm palette=turbo | BGRA | 0a476fad87dea0609295d31ea3f9c37d | rows-i420 11ad2693446cc00e9fce50b3ccc7eb7b
-case checker | gray16norm minmax-every-n=2 palette=viridis | RGBx | afc25838599939d46edecbca276a2e63 | rows-i420 c460fa1683e1e1a58a2a6fb99e918927
-case checker | gray16color palette=turbo | RGBx | fd2824a0ee99c76c1b31d0c4347113be | rows-i420 74a63117bbfb2e88f762fb7dcacf5c7b
-case checker | gray16color palette=viridis | BGRx | a69b68595697eafec3397649cd985a6b | rows-i420 c486f432dc502e16251a677c02d0a149
+case checker | gray16norm minmax-every-n=2 palette=viridis | RGBx | db82ad6d6397d1848a74ac80d26f405b | rows-i420 40c27269c99474057402f26ccd9b8dbe
+case checker | gray16color palette=turbo | RGBx | bfda8a60f681a91313230062c699d9c4 | rows-i420 e21b543e73743a82b2d470079621c62b
+case checker | gray16color palette=viridis | BGRx | 5d95a44f2ecf072d96ea89c0a6b4f8f8 | rows-i420 7f46c3d3a153bd528e696ba4850bca53
 case checker | gray16color palette=magma alpha=128 | RGBA | caa98600339690e75d0040d1734831c0 | rows-i420 7a0e00da1c66e23e989683d9315c6c53
 case checker | gray16color palette=jet | BGRA | a0911bed4e29fc38f72b245efefc60b6 | rows-i420 26789d39ad5ee85e7644de82d4f06057
 case checker | gray16color palette=prism | RGB16 | ff6ebb8e5faaf0a5b316c90edcf00557 | rows-i420 d53a8541c72ee16c6c01781046d20bcc
@@ -181,13 +181,13 @@ case sequence | gray16norm auto-range=false black-level=30000 white-level=10000 
 case sequence | gray16norm minmax-every-n=3 | GRAY8 | fda65040a829efef33ff7d48b1dabd28,827f263ef9fb63d05499d14fcef32f60,5725a02e6d8945f2147f0bd04d571112,bd471cc0d0f9e623bbb2b228b38089b4 | rows-i420 fb0281e20b18a51392878aefe44b5c7b
 case sequence | gray16norm palette=turbo | RGB | f1b6c223b052e7e1b7d5a477ad1246f8,97bc743b0077619722f284aa67d61c76,3dcecd6be147dba941948aaa6b33d42c,226ea4b7a00c4d9a22ea93b0b5f01e4f | rows-i420 53b810a9c9247723de3216d5767940e4
 case sequence | gray16norm palette=viridis | BGR | cdbb3308f5255bbd39b25de6c5a2399e,feba72a866e742eef7a258fd58b4ae8b,565d8d0ca7841e0a7ffeab07e76669b2,2fa31e1aebfc6dedc95441c38c356c0b | rows-i420 428e64ac733e09e95b217fae99a030a7
-case sequence | gray16norm palette=magma | RGBx | a588f93269efb6656b4488fd35ba3ecc,073876f9f154e3cf69f48d49a0f12e68,00429826bd1c2e27c8d3a421fe32e0df,b1169bddb4578ea36e14a101c63a6bc3 | rows-i420 d8da5a2e07e4de1d9c05f560ef1435cf
-case sequence | gray16norm palette=jet auto-range=false black-level=500 white-level=3000 | BGRx | 3ce566c39181ab0583aa9b7662fe5115,3ce566c39181ab0583aa9b7662fe5115,3ce566c39181ab0583aa9b7662fe5115,3ce566c39181ab0583aa9b7662fe5115 | rows-i420 25e344d8a0c4f4b47b0dfa4ee1de4cbd
+case sequence | gray16norm palette=magma | RGBx | 34c89fd13603cb161cc14e61f793b798,e846e1396679187bec43355bed426607,4aa4d1dd3650aeb0148537d66067c255,0e8e446120134c3fa63757b25fc61f3b | rows-i420 30c7201a78ded1bc5a37120b938b8ace
+case sequence | gray16norm palette=jet auto-range=false black-level=500 white-level=3000 | BGRx | d3928317fefc50779120297ceab2ae24,d3928317fefc50779120297ceab2ae24,d3928317fefc50779120297ceab2ae24,d3928317fefc50779120297ceab2ae24 | rows-i420 88a2329b7c818b14a3c38a3e095b520d
 case sequence | gray16norm palette=prism auto-range=false | RGBA | 5e4d31cfa4c3ae6e9da19137cfb51026,e2425c3280fae6ecd8d85c67cb175fca,ac2561174ba9194d342be57bc3abf92c,81a4fea359e4b9948e3520dd23ddffb5 | rows-i420 838cc5523fbe29fb288544f09011ecac
 case sequence | gray16norm palette=turbo | BGRA | bc552e4a360c84881218afcc1e09da69,c713153f92a86e50d5db5f84939753a1,5350ae1893ea816f8136fe753c996c97,08f7f4ec45f295e627ca991c83c4a4cf | rows-i420 9a7ed92fdea7bf283376b91c9c618923
-case sequence | gray16norm minmax-every-n=2 palette=viridis | RGBx | 621648ba02c5726b46510e423bb1fefc,0c5605d0a07a7d1078e47778c9612cb0,eaa428d23de8f77fa2ba0710c0ded502,0c5605d0a07a7d1078e47778c9612cb0 | rows-i420 e1edfc0f66794e46abd1d25c64c9c2aa
-case sequence | gray16color palette=turbo | RGBx | fcd242625e62c0e699c7993e6df1cfda,d54c78490aebda64a9190744e42ce8e2,ff5f783dc68f2aa69a18e2f5f4759fc2,52ffd9d1ec85573cb54eb9eb8ed3b078 | rows-i420 dc02261f93641c974e9c3039fbe7647b
-case sequence | gray16color palette=viridis | BGRx | b47ec7f1d77e81611938f9b426806550,0f9b133cc9bad2b9a1147dba2df2e34b,f5127b4b5304865127f51a01cda23e14,eef84f954d783d885084e18f9248b645 | rows-i420 27c37c0aad0c8fa6a48a9cca368e8b1a
+case sequence | gray16norm minmax-every-n=2 palette=viridis | RGBx | 9af021fbd1fb97cc69b7caba122cc883,b9b3b0232d9c389edf06d608b288d186,00740a5b5b9a0be71ff9dec920ec42ab,b9b3b0232d9c389edf06d608b288d186 | rows-i420 f95890b044b9c5b613afe2d678a27efd
+case sequence | gray16color palette=turbo | RGBx | a7a377aff5444c39c4174de747f8202e,a5076cff3498fff8a42643b2cf774a99,5285b8a16e008894310c765113ed97cd,063ad2878c09c30d7d1b544f26980b65 | rows-i420 c4107446e32cf5f5755f247759fd9abb
+case sequence | gray16color palette=viridis | BGRx | 0d6dea45f58b07d616afc3ec34392704,8dbdf322a5b26bf560ef8c1d76130955,5c280b11ed538ba05d56ede3988ab096,49cf6f4665ffd98420f8f0ad9bac1b50 | rows-i420 6db961cfd3416ca2408e8cfe29da6538
 case sequence | gray16color palette=magma alpha=128 | RGBA | c64e56e593d7c99a74a89bed9696acfc,9730e366515370f80e111ff855aac22f,c16eb1c0e3eee1c9bfcef0118ba787f8,8409061006e1b509f664e56d491e992f | rows-i420 f44bd109ef2517aee53951c437de43af
 case sequence | gray16color palette=jet | BGRA | 7e508b3d3686cb64e0a6613101362817,eb76ac1dfeebfd9831827139dc2707d6,2942bf5978aa21fb832c5fc37f71f465,b9a6159227a8bfd29d1f93c66e6dc01d | rows-i420 a54c1178273254a028705b2060f0793c
 case sequence | gray16color palette=prism | RGB16 | d1e1213fbf52e2bdbaa5938e177c43d3,bd2885459a25a0ccc64f14751decc6ed,a041a148acc4d05230195534390e452f,de8863eac8f14af4394b271c27c75842 | rows-i420 a74316d37518e822c3b734800fae8041

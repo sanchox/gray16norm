@@ -243,8 +243,9 @@ gst_gray16norm_transform_frame (GstVideoFilter * video_filter,
        *   RGBA: [R][G][B][A]
        *   BGRA: [B][G][R][A]
        */
-      #define PACK_RGBX(r,g,b)  ((guint32)(((guint32)(r)) | ((guint32)(g) << 8) | ((guint32)(b) << 16)))
-      #define PACK_BGRX(r,g,b)  ((guint32)(((guint32)(b)) | ((guint32)(g) << 8) | ((guint32)(r) << 16)))
+      /* libgstvideo unpacks the X byte as alpha: write 0xFF there too */
+      #define PACK_RGBX(r,g,b)  ((guint32)(0xFF000000u | ((guint32)(r)) | ((guint32)(g) << 8) | ((guint32)(b) << 16)))
+      #define PACK_BGRX(r,g,b)  ((guint32)(0xFF000000u | ((guint32)(b)) | ((guint32)(g) << 8) | ((guint32)(r) << 16)))
       #define PACK_RGBA(r,g,b)  ((guint32)(0xFF000000u | ((guint32)(r)) | ((guint32)(g) << 8) | ((guint32)(b) << 16)))
       #define PACK_BGRA(r,g,b)  ((guint32)(0xFF000000u | ((guint32)(b)) | ((guint32)(g) << 8) | ((guint32)(r) << 16)))
 

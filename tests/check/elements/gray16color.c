@@ -37,8 +37,8 @@ check_px (const guint8 * p, const gchar * format, const uint8_t * rgb,
       want = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
     fail_unless_equals_int (got, want);
   }
-  if (!strcmp (format, "RGBA") || !strcmp (format, "BGRA"))
-    fail_unless_equals_int (p[3], alpha);
+  if (strlen (format) == 4)
+    fail_unless_equals_int (p[3], format[3] == 'A' ? alpha : 255);
 }
 
 static void
@@ -231,6 +231,34 @@ GST_START_TEST (test_stress_property_changes)
 
 GST_END_TEST;
 
+/* libgstvideo unpacks the X byte of RGBx and BGRx as alpha */
+GST_START_TEST (test_x_byte_opaque_after_videoconvert)
+{
+  const gchar *const x_formats[] = { "RGBx", "BGRx" };
+  const gint w = 37, h = 5;
+  GRand *rand = g_rand_new_with_seed (5);
+  guint16 *px = random_frame (rand, w, h, 0, 65535);
+
+  for (guint f = 0; f < G_N_ELEMENTS (x_formats); f++) {
+    gchar *launch = g_strdup_printf ("gray16color palette=viridis ! "
+        "video/x-raw,format=%s ! videoconvert", x_formats[f]);
+    GstHarness *hn = harness_new (launch, w, h, "RGBA");
+    GstVideoFrame frame;
+
+    push_and_map (hn, px, w, h, test_stride (w, 1), &frame);
+    for (gint y = 0; y < h; y++)
+      for (gint x = 0; x < w; x++)
+        fail_unless_equals_int (frame_px (&frame, x, y, 4)[3], 255);
+    unmap_frame (&frame);
+    gst_harness_teardown (hn);
+    g_free (launch);
+  }
+  g_free (px);
+  g_rand_free (rand);
+}
+
+GST_END_TEST;
+
 static Suite *
 gray16color_suite (void)
 {
@@ -245,6 +273,7 @@ gray16color_suite (void)
   tcase_add_test (tc, test_caps_query);
   tcase_add_test (tc, test_palette_names);
   tcase_add_test (tc, test_stress_property_changes);
+  tcase_add_test (tc, test_x_byte_opaque_after_videoconvert);
   return s;
 }
 

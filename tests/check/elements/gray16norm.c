@@ -184,7 +184,7 @@ check_color_px (const guint8 * p, const gchar * format, Palette pal,
   const gboolean bgr = format[0] == 'B';
   const guint8 rgb[3] = { p[bgr ? 2 : 0], p[1], p[bgr ? 0 : 2] };
 
-  if (strcmp (format, "RGBA") == 0 || strcmp (format, "BGRA") == 0)
+  if (strlen (format) == 4)
     fail_unless_equals_int (p[3], 255);
 
   const gint64 idx = hi > lo ? exact_map (v, lo, hi, 65535) : 0;
@@ -413,7 +413,7 @@ check_color_exact (const guint8 * p, const gchar * format, const uint8_t * rgb)
   fail_unless (p[0] == rgb[bgr ? 2 : 0] && p[1] == rgb[1]
       && p[2] == rgb[bgr ? 0 : 2], "%s: got (%u,%u,%u) want (%u,%u,%u)", format,
       p[0], p[1], p[2], rgb[0], rgb[1], rgb[2]);
-  if (strcmp (format, "RGBA") == 0 || strcmp (format, "BGRA") == 0)
+  if (strlen (format) == 4)
     fail_unless_equals_int (p[3], 255);
 }
 
@@ -665,6 +665,34 @@ GST_START_TEST (test_stress_property_changes)
 
 GST_END_TEST;
 
+/* libgstvideo unpacks the X byte of RGBx and BGRx as alpha */
+GST_START_TEST (test_x_byte_opaque_after_videoconvert)
+{
+  const gchar *const x_formats[] = { "RGBx", "BGRx" };
+  const gint w = 37, h = 5;
+  GRand *rand = g_rand_new_with_seed (5);
+  guint16 *px = random_frame (rand, w, h, 7000, 9000);
+
+  for (guint f = 0; f < G_N_ELEMENTS (x_formats); f++) {
+    gchar *launch = g_strdup_printf ("gray16norm palette=turbo ! "
+        "video/x-raw,format=%s ! videoconvert", x_formats[f]);
+    GstHarness *hn = harness_new (launch, w, h, "BGRA");
+    GstVideoFrame frame;
+
+    push_and_map (hn, px, w, h, test_stride (w, 1), &frame);
+    for (gint y = 0; y < h; y++)
+      for (gint x = 0; x < w; x++)
+        fail_unless_equals_int (frame_px (&frame, x, y, 4)[3], 255);
+    unmap_frame (&frame);
+    gst_harness_teardown (hn);
+    g_free (launch);
+  }
+  g_free (px);
+  g_rand_free (rand);
+}
+
+GST_END_TEST;
+
 static Suite *
 gray16norm_suite (void)
 {
@@ -694,6 +722,7 @@ gray16norm_suite (void)
   tcase_add_test (tc, test_palette_names);
   tcase_add_test (tc, test_propose_allocation_video_meta);
   tcase_add_test (tc, test_stress_property_changes);
+  tcase_add_test (tc, test_x_byte_opaque_after_videoconvert);
   return s;
 }
 
