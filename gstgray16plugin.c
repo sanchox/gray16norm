@@ -35,7 +35,7 @@ GST_PLUGIN_DEFINE (
     gray16norm,
     "GRAY16 transformation plugin",
     plugin_init,
-    "1.0",
+    "1.0.0",
     "LGPL",
     "gray16norm",
     "https://github.com/sanchox/gray16norm"
