@@ -120,6 +120,17 @@ jobs:
       - name: Unit, element and DMABuf tests
         run: make check
 
+      - name: README camera example and images
+        run: |
+          export GST_PLUGIN_PATH="$PWD"
+          name=$(grep -lx vivid-000-vid-cap /sys/class/video4linux/*/name)
+          camera="/dev/$(basename "$(dirname "$name")")"
+          gst-launch-1.0 v4l2src device="$camera" num-buffers=10 ! \
+            video/x-raw,format=GRAY16_LE ! \
+            gray16norm palette=turbo ! video/x-raw,format=RGBx ! \
+            videoconvert ! fakesink
+          python3 docs/make_images.py --out "$RUNNER_TEMP/img"
+
   distro:
     name: ${{ matrix.image }} (${{ matrix.platform }}${{ matrix.cflags && ', NEON' || '' }})
     runs-on: ${{ matrix.platform == 'linux/arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}

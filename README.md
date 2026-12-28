@@ -1,14 +1,45 @@
-### GstGray16Norm: GStreamer 1.0 plugin for 16-bit grayscale normalization and coloring
+# gray16norm: GStreamer plugin for 16-bit grayscale video
 
-This repository provides a GStreamer plugin with elements to normalize 16-bit grayscale video to GRAY8 and to map 16-bit grayscale to RGB using palette LUTs.
+Show and process 16-bit grayscale video (`GRAY16_LE`) in GStreamer pipelines: thermal cameras, scientific and industrial cameras, and other sensors with more than 8 bits per pixel.
+
+`v4l2src` gives frames in the V4L2 `Y16` pixel format as `GRAY16_LE`. `videoconvert` keeps only the high byte of each pixel. When the values use a narrow part of the 16-bit range, as in the raw output of a thermal camera, the picture is almost black. The elements of this plugin stretch the range of each frame to 8 bits, or map it to false colors (colormaps).
+
+| `videoconvert` | `gray16norm` | `gray16norm palette=turbo` |
+|:---:|:---:|:---:|
+| ![videoconvert output: an almost black frame](docs/img/videoconvert.png) | ![gray16norm output: the full GRAY8 range](docs/img/gray16norm.png) | ![gray16norm output with the turbo palette](docs/img/gray16norm-turbo.png) |
+
+The input is a synthetic 16-bit frame with values from 7498 to 8271. `docs/make_images.py` makes these images with the plugin.
+
+Elements:
+
+- `gray16norm`: maps the range of each frame (auto range) or a fixed range to `GRAY8`, or to RGB with a palette: turbo, viridis, magma, jet, prism.
+- `gray16color`: maps each 16-bit value directly to a palette color (65536-entry LUT), without normalization.
+- `gray16window`: keeps the 8 bits that change in the frame (shift only).
+
+Other features:
+
+- SIMD kernels: NEON on ARM, GNU vector extensions on x86-64 and other targets. They give the same bytes as the C code.
+- DMABuf input, and output into the buffer pools of downstream elements. CI runs pipelines without frame copies on virtual kernel drivers: V4L2 camera (vivid), V4L2 encoder (vicodec) and `kmssink` (vkms).
+- GStreamer 1.14 to 1.28. CI builds and tests on Debian 10 to sid and Ubuntu 20.04 to 24.04, on x86-64, arm64 and armv7.
 
 ## Quick start
 
-Build and run a simple preview pipeline:
+Build the plugin and show a V4L2 camera that gives `Y16` frames:
 
 ```bash
 make
 export GST_PLUGIN_PATH="$PWD${GST_PLUGIN_PATH:+:$GST_PLUGIN_PATH}"
+gst-launch-1.0 v4l2src device=/dev/video0 ! video/x-raw,format=GRAY16_LE ! \
+  gray16norm palette=turbo ! video/x-raw,format=RGBx ! videoconvert ! autovideosink
+```
+
+`gray16norm` gives `GRAY8` when the downstream caps allow it. To get the palette colors, set a caps filter with an RGB format after it, as above.
+
+For a camera that gives `Y16_BE` (`GRAY16_BE`), put `videoconvert ! video/x-raw,format=GRAY16_LE` before the element.
+
+Simple preview pipeline with a test source:
+
+```bash
 gst-launch-1.0 -v videotestsrc num-buffers=30 ! videoconvert ! \
   video/x-raw,format=GRAY16_LE ! gray16norm ! videoconvert ! autovideosink
 ```
@@ -338,6 +369,7 @@ A build with NEON flags does not run on a CPU without NEON. CI tests armv7 with 
 |-- lut_gen.py            # palette LUT header generator
 |-- palettes/             # palette tables (256 colors) and their licenses
 |-- LICENSES/             # license texts of the palette tables
+|-- docs/                 # README images and the script that makes them
 |-- tests/
 |   |-- check/            # GstCheck kernel, element, caps, vector and DMABuf tests
 |   |-- vectors/          # test vectors and their reference model
@@ -365,7 +397,7 @@ English-only requirement: All documentation, comments, and commit messages must 
 
 ## License
 
-SPDX: LGPL-2.1-or-later. See source headers, `GST_PLUGIN_DEFINE`, and the `LICENSE` file.
+LGPL-2.1-or-later (SPDX). `LICENSE` holds the text of the GNU LGPL version 2.1; the source headers give the SPDX identifier.
 
 The palette tables in `palettes/` come from matplotlib and have their own licenses. Each file names its copyright holders and license (SPDX lines); `LICENSES/` holds the license texts. The plugin binary contains these colors (the LUT headers are made from them):
 
